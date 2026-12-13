@@ -158,6 +158,42 @@ stranger sent.
   or a stage that allocates per sample, must be refused by the pre-flight budget with the number --
   not by the OOM killer five minutes into a pass.
 
+## Plugins are code, and code runs
+
+Nobody should discover this later, so it is written where it belongs: a plugin DLL is loaded into the
+process and runs with the user's privileges. It can read the recordings, write anywhere the user can,
+open the key file if there is one, and use the network. There is no sandbox and no honest way to call
+the in-process path "safe". What can be done is to make the trust decision visible, bounded, and
+expensive to get wrong by accident:
+
+- **A plugin is a program you install.** Its trust is the trust of any executable: whoever wrote it can
+  do what you can do. The place where plugins are added says this in one sentence, not in a legal page
+  nobody reads.
+- **The document format is the real security boundary.** A shared chain or instrument table is text and
+  cannot execute anything. That is the practical reason to prefer JSON over a DLL, and the reason a
+  sixth downlink should be a JSON pair rather than a build.
+- **Loading is local and canonical.** Plugins come from one directory beside the executable, opened by
+  canonical path; a path outside it is refused, `..` is refused, and a symlink that leaves the
+  directory is refused. Nothing is fetched and loaded automatically, ever -- the index is a file the
+  user chooses to read.
+- **The first run names what it will load**: the plugin list with directory, version and hash, once,
+  and again whenever that list changes. A trust decision that happens invisibly is not a decision.
+- **Hashes come from a published file, not an authority.** `plugins/index.json` carries a sha256 per
+  plugin. A plugin in the index whose hash matches gets no prompt; one that does not gets the path and
+  the mismatch spelled out, and the choice stays with the user. There is no certificate authority here
+  and no pretending of one.
+- **DLL search order is hardened, because that is the Windows attack that actually happens**:
+  `SetDefaultDllDirectories` with `LOAD_LIBRARY_SEARCH_DEFAULT_DIRS`, no dependency resolved through
+  the current directory or `PATH`, and a plugin's own dependencies taken from its own folder.
+- **The ABI check doubles as a safety check**: a DLL that is not a NADIR plugin is refused before any
+  virtual call, so a stray or renamed library in the folder cannot be half-loaded.
+- **Capabilities are disclosed, not enforced.** A manifest may declare `network`, `files:read`,
+  `files:write`, `devices`; the list is shown when a plugin is added. Labelling it as disclosure keeps
+  anyone from believing it is a permission system.
+- **Out-of-process hosting is the answer for untrusted code, and it is not in this line.** If that
+  future arrives, the shape is a separate host process with a narrow message boundary and a declared
+  capability set -- not a "safe mode" checkbox that silently changes what a plugin can do.
+
 ## The model: one new downlink = three files, no host change
 
 | File | Contents | Written by |
@@ -535,6 +571,8 @@ a wish list.
 | **No sensitivity harness against the monolith** | "we did not lose a tenth of a dB" is currently an opinion | the pre-refactor build kept as a reference target, both run on one recording |
 | **No fuzzing, and tables are trusted** | an instrument table is arithmetic over a stranger's offsets; a wrong one reads past the buffer | corpus in CI + layout validation before use |
 | **No geometry or units in a product** | a PNG carries pixels and a filename; no line time, no lat/lon, no radiance | outputs + instrument schema |
+| **Plugins load by bare path, with the default DLL search order** | that is how Windows applications get owned: a stray or hijacked dependency in the working directory is loaded before the intended one | plugin directory policy + `SetDefaultDllDirectories` + canonical-path check |
+| **No hash, no index, no first-run list** | a stranger's DLL is indistinguishable from the project's, and the trust decision happens invisibly | `plugin.json` + `plugins/index.json` + one dialog |
 
 The three that unblock the most are also the cheapest: **a sample index on the block, a buffer with
 an alignment and a capacity, and a timer on `metrics()`**. They are a header field, an allocator and
@@ -590,16 +628,21 @@ tuning story above stay unbuildable.
     crashes, and a table with a wrong bit offset is refused with the field named.
 16. A Chinese path and a German locale open, run and produce identical output to an ASCII path in an
     English locale.
+17. A plugin outside the plugin directory, and one whose hash does not match the published index, are
+    both refused with the path and the reason; the first run lists the plugins it is about to load,
+    and says in one sentence that a plugin is a program.
+18. A chain document, opened on a machine with none of its plugins installed, lists what is missing by
+    id and version and runs nothing -- rather than starting and failing halfway.
 
 **Then the five links:**
 
-17. A 20 GB recording of FY-3D DPT runs to completion, can be interrupted and resumed, and produces
+19. A 20 GB recording of FY-3D DPT runs to completion, can be interrupted and resumed, and produces
     a manifest that says what it made and what it skipped.
-18. That chain is described by `<satellite>.json` + `<instrument>.json`, with no host change.
-19. Its front end runs as a GPU segment with one copy to the CPU, at no less than 1x real time on a
+20. That chain is described by `<satellite>.json` + `<instrument>.json`, with no host change.
+21. Its front end runs as a GPU segment with one copy to the CPU, at no less than 1x real time on a
     named card -- and falls back to CPU with a line in the log when Vulkan is not there.
-20. FY-4 LRIT round-trips through the existing encoder byte for byte.
-21. FY-3E's two demodulators run as two branches of one graph over one channeliser, on a card that
+22. FY-4 LRIT round-trips through the existing encoder byte for byte.
+23. FY-3E's two demodulators run as two branches of one graph over one channeliser, on a card that
     fits.
-22. A sixth link, written by someone who is not us, as a JSON pair plus at most one plugin, and merged
+24. A sixth link, written by someone who is not us, as a JSON pair plus at most one plugin, and merged
     without touching the host. This is the one that decides whether any of the above mattered.

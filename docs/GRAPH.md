@@ -119,6 +119,14 @@ writes into the manifest.
 Blueprint-shaped where it helps, and plain where it would not:
 
 - Palette grouped by kind, searchable, with incompatible pins greyed and the reason on hover.
+- **Search finds a node by what it does**, not only by its id: "the one that inverts bits" is what a
+  person thinks, and an id catalogue answers a different question.
+- **Group a selection into one node.** Six nodes that finally work become a named node with its own
+  parameter list, saved to the user's node library and offered in the palette beside the shipped
+  stages. This is the halfway house between a document and a plugin -- how someone who does not write
+  C++ turns a chain they got right into something to reuse next pass -- and it is still data.
+- **A missing stage is a node, not a deleted one**: a document opened without its plugin shows the
+  stage greyed with its id and the reason, and refuses to run rather than quietly rewiring around it.
 - Live badges per node (ns, throughput, lock) and colours by health: red produced nothing, amber is
   slow, grey is not running.
 - **Inspect a wire**: the buffer on any edge viewed as constellation, spectrum or hex, frozen or live.
@@ -143,3 +151,5 @@ Blueprint-shaped where it helps, and plain where it would not:
 5. A wire that would create a cycle, or two wires meeting without a sync node, are refused by the
    runner with the node named -- not only by the editor.
 6. The budget printed before the run is within 10% of the peak measured during it.
+7. A grouped node produces byte-identical output to its flattened form, and deleting the group
+   restores the six nodes exactly -- grouping is a view of the document, not a rewrite of it.
