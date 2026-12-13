@@ -1,6 +1,6 @@
 #include "wavreceiver.h"
 #include "dsp.h"
-#include "runtime_logger.h"
+#include <nadir/sdk/Log.h>
 
 #include <QByteArray>
 #include <QFile>
@@ -194,7 +194,7 @@ bool WavReceiver::openRaw() {
         return false;
     }
     if (size % frameBytes_ != 0)
-        nadirstation::log::write(QStringLiteral("I/Q file %1: %2 trailing bytes ignored").arg(filePath_).arg(size % frameBytes_));
+        nadir::sdk::log(QStringLiteral("I/Q file %1: %2 trailing bytes ignored").arg(filePath_).arg(size % frameBytes_));
     double hz = rateFromSidecar(filePath_);
     rateSource_ = QStringLiteral("sidecar");
     if (hz <= 0.0) { hz = rateFromName(filePath_); rateSource_ = QStringLiteral("file name"); }
@@ -206,7 +206,7 @@ bool WavReceiver::openRaw() {
     sampleRate_ = hz;
     dataOffset_ = 0;
     endFrame_ = std::clamp(static_cast<qint64>(std::llround(static_cast<double>(totalFrames_) * fraction_)), 1LL, totalFrames_);
-    nadirstation::log::write(QStringLiteral("I/Q file %1: format %2, %3 samples, %4 Hz (from %5)")
+    nadir::sdk::log(QStringLiteral("I/Q file %1: format %2, %3 samples, %4 Hz (from %5)")
         .arg(filePath_).arg(QString::fromLatin1(formatName(format_))).arg(totalFrames_)
         .arg(sampleRate_, 0, 'f', 0).arg(rateSource_));
     return true;
@@ -282,7 +282,7 @@ bool WavReceiver::openWav() {
             const bool wrapped = beyond >= (1ll << 32) && (beyond % (1ll << 32)) < (1ll << 20);
             if (rf64 || wrapped || size == 0u || size == 0xFFFFFFFFu || dataSize > remaining) {
                 if (!rf64 && size != 0u && size != 0xFFFFFFFFu)
-                    nadirstation::log::write(QStringLiteral("WAV %1: data chunk says %2 bytes but the file holds %3; using the file length")
+                    nadir::sdk::log(QStringLiteral("WAV %1: data chunk says %2 bytes but the file holds %3; using the file length")
                         .arg(filePath_).arg(dataSize).arg(remaining));
                 dataSize = remaining;
                 break;   // nothing can follow a chunk that runs to the end
@@ -317,7 +317,7 @@ bool WavReceiver::openWav() {
     }
     // A trailing partial frame (an interrupted write) is dropped rather than rejecting the file.
     if ((dataSize % frameBytes_) != 0)
-        nadirstation::log::write(QStringLiteral("WAV %1: %2 trailing bytes ignored").arg(filePath_).arg(dataSize % frameBytes_));
+        nadir::sdk::log(QStringLiteral("WAV %1: %2 trailing bytes ignored").arg(filePath_).arg(dataSize % frameBytes_));
     totalFrames_ = dataSize / frameBytes_;
     endFrame_ = std::clamp(static_cast<qint64>(std::llround(static_cast<double>(totalFrames_) * fraction_)), 1LL, totalFrames_);
     return true;
@@ -363,7 +363,7 @@ void WavReceiver::run() {
     // the whole WAV into one giant allocation.  Keep one bounded transport block
     // for every playback mode; this is only an I/O boundary and does not reset DSP.
     constexpr std::size_t BLOCK_FRAMES = 65536u;
-    nadirstation::log::write(QStringLiteral("WAV decode mode: bounded streaming frames/block=%1")
+    nadir::sdk::log(QStringLiteral("WAV decode mode: bounded streaming frames/block=%1")
         .arg(static_cast<qulonglong>(BLOCK_FRAMES)));
 
     QByteArray raw;

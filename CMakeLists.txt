@@ -33,6 +33,12 @@ endif()
 find_package(Qt6 REQUIRED COMPONENTS Core Gui Widgets Network)
 qt_standard_project_setup()
 
+# The plugin contract: headers only. A plugin links this and Qt, never the application, which is
+# what lets a driver be shipped as a DLL on its own.
+add_library(nadir_sdk INTERFACE)
+target_include_directories(nadir_sdk INTERFACE "${PROJECT_SOURCE_DIR}/sdk/include")
+target_link_libraries(nadir_sdk INTERFACE Qt6::Core)
+
 # One warning set for every target. Applying it only to NadirStation made
 # "builds without warnings" a vacuous claim for the command-line tools, which is
 # exactly where the binary header encoding lives.
@@ -70,13 +76,6 @@ set(SOURCES
     src/decoderpage.cpp
     src/telemetrypage.cpp
     src/gvartelemetrywidget.cpp
-    src/plutoreceiver.cpp
-    src/rtlsdrreceiver.cpp
-    src/hackrfreceiver.cpp
-    src/satdumpreceiver.cpp
-    src/uhdreceiver.cpp
-    src/uhdreceiver.h
-    src/wavreceiver.cpp
     src/nadirstationdecoder.cpp
     src/imageproducts.cpp
     src/mcircolour.cpp
@@ -118,10 +117,6 @@ set(HEADERS
     src/telemetrypage.h
     src/gvartelemetrywidget.h
     src/gvardoc.h
-    src/plutoreceiver.h
-    src/rtlsdrreceiver.h
-    src/hackrfreceiver.h
-    src/satdumpreceiver.h
     src/iqmetatypes.h
     src/wavreceiver.h
     src/nadirstationdecoder.h
@@ -411,6 +406,10 @@ if(NADIRSTATION_BUILD_PLUTO)
         endif()
     endif()
 endif()
+
+# Input plugins. Added after the libiio detection above, because the Pluto driver links it when the
+# build found it -- the same condition the executable used to apply to itself.
+add_subdirectory(plugins/sdr)
 
 # Live measurement harness: connects to the receiver and feeds the decoder the way the
 # application does, so the rates at which it locks can be measured rather than argued.
