@@ -9,6 +9,8 @@ a grey box where a plugin is missing -- and writes the positions to a `<document
 so dragging a box cannot change what the runner reads. It runs headless too (`--png`), which is how the
 drawing is tested. What it does not do yet is edit the chain or run it; both wait for the runner below.
 
+![A fan-out: one carrier loop feeding two slicers](images/chain-fork.png)
+
 ![The LRIT front end, drawn](images/chain-lrit-frontend.png)
 
 ![Two wires that do not meet, and a stage that is not installed](images/chain-broken.png)
