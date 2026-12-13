@@ -245,6 +245,19 @@ int runInfoCommand(const CommandLine& options, int argc, char** argv) {    QCore
     }
     for (const auto& error : registry.loadErrors())
         std::printf("not loaded: %s\n", qPrintable(error));
+
+    // Backends are listed apart from plugins because they answer a different question: not "what can
+    // this chain do" but "what hardware is this machine going to use, and if not, why not".
+    const auto backends = registry.backends();
+    if (backends.isEmpty()) {
+        std::printf("\ncompute backends: none installed (the CPU path is the whole path)\n");
+    } else {
+        std::printf("\ncompute backends:\n");
+        for (const auto& backend : backends)
+            std::printf("  %-12s %-12s %s\n", qPrintable(backend.name),
+                        backend.available ? "available" : "not usable", qPrintable(backend.report));
+    }
+
     std::printf("\nsettings: %s%s\n", qPrintable(nadir::settingsLocation()),
                 nadir::safeMode() ? "  (safe mode: nothing here is loaded or saved)" : "");
     return 0;
@@ -308,6 +321,14 @@ int main(int argc, char** argv) {
                      plugin.abi >= 0 ? QString::number(plugin.abi) : QStringLiteral("-"),
                      plugin.verified ? QStringLiteral("manifest ok") : QStringLiteral("no manifest"),
                      plugin.sha256.left(16)));
+        }
+        // Which compute device this run will use, or the reason it will not: the answer belongs in
+        // the log before the first block, not in a support thread after a chain runs slowly.
+        for (const auto& backend : registry.backends()) {
+            nadirstation::log::write(QStringLiteral("Backend %1: %2 -- %3")
+                .arg(backend.name,
+                     backend.available ? QStringLiteral("available") : QStringLiteral("not usable"),
+                     backend.report));
         }
     }
 
@@ -435,5 +456,9 @@ int main(int argc, char** argv) {
     // The watchdog is a std::thread: it must be joined before static destruction, or its own
     // destructor would terminate the process on the way out.
     nadirstation::log::stopWatchdog();
+    // Backends live in another module and hold a Vulkan device. Destroying them after Qt has torn
+    // itself down is the one order that crashes on Windows, so it is done here, while the application
+    // object is still alive.
+    nadir::PluginRegistry::instance().releaseBackends();
     return code;
 }

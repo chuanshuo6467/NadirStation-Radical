@@ -167,6 +167,9 @@ private:
     QString satelliteName() const override { return satelliteName_; }
     QString gk2aKeyPath() const override { return gk2aKeyPath_; }
     bool frameExportEnabled() const override { return frameExport_; }
+    // Where a stage reaches for a compute backend. The registry owns the instance; a host with no
+    // plugin installed answers nullptr, and the stage keeps its own code without knowing why.
+    nadir::sdk::IDspBackend* backend(const QString& name) override;
 
 private:
     // Rebuilds the pipeline selection when the satellite or the rate changed. Runs on the decoder

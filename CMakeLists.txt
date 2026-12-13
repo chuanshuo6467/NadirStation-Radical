@@ -249,6 +249,16 @@ target_link_libraries(NadirStation_PassPredict PRIVATE nadirstation_sgp4)
 add_executable(NadirStation_ChainGraph tools/chain_graph.cpp)
 target_link_libraries(NadirStation_ChainGraph PRIVATE nadir_core Qt6::Widgets)
 add_dependencies(NadirStation_ChainGraph dsp_stages nadir_pipelines)
+
+# The GPU path, measured: loads the backend plugin, checks the kernel against the scalar reference
+# and reports what it costs per sample. Present only when the backend was built, because a probe for
+# an absent thing would be a probe that always fails.
+if(TARGET backend_vulkan)
+    add_executable(NadirStation_VulkanProbe tools/vulkan_probe.cpp)
+    target_include_directories(NadirStation_VulkanProbe PRIVATE ${NADIR_APP_INCLUDE_DIRS})
+    target_link_libraries(NadirStation_VulkanProbe PRIVATE nadir_core Qt6::Core)
+    add_dependencies(NadirStation_VulkanProbe backend_vulkan)
+endif()
 # Application icon (resources/icon/nadirstation.ico) as the executable's IDI_ICON1 resource.
 if(WIN32)
     enable_language(RC)

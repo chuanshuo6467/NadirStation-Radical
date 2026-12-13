@@ -116,8 +116,42 @@ boundary -- for FY-3E's DPT that is one copy, after soft symbols. A `Buffer` tha
 plus a view is what makes "stage chain on the GPU" possible at all; copying per stage erases the
 reason for the card.
 
+That partitioning is **not built yet**. What is built is one stage taking the GPU for itself, which
+measures 10x on a 64k block and is the right shape for a single filter -- but a chain of five nodes
+on the GPU would pay five round trips, and the numbers above say exactly what that costs. The
+segment split is the next piece of work and the one that makes 300 MS/s possible; the interface it
+needs (a resident handle the runner can pass between stages) is already here.
+
 A per-stage copy also has to be visible: the runner reports bytes moved and the segment split in the
 metrics, so a chain that is quietly running slow says so.
+
+**What is built, as opposed to planned.** `sdk/include/nadir/sdk/IBackend.h` is the interface;
+`plugins/backends/vulkan` implements it with `vulkan-1.dll` resolved at run time, so a machine with no
+loader builds, starts and runs the CPU path; `fir.comp` is the first kernel and `fir.rrc` is the first
+stage that uses it, behind `backend: auto | cpu | vulkan`. Resident blocks are the `DeviceBlock`
+handle, and `upload()` fills a block that is already the right size instead of reallocating, which is
+what makes the second block cheaper than the first.
+
+Three things measured on an RTX 3060 while building it, because each one is a way this gets written
+wrong and then quietly switched off:
+
+| What | Number | Why it matters |
+|---|---|---|
+| FIR kernel, 161 taps, 64k block | 0.20-0.24 ms (**3.1-3.7 ns/sample**) against 5.9-6.2 ms on one core | 20-25x on the kernel alone at a block size a chain actually uses |
+| Host-visible staging, **not cached** | 4.3 ms to copy 512 KB back | 120 MB/s: the GPU writes across PCIe and the CPU reads uncached memory. This is the number that makes people say the GPU is slower |
+| The same staging with `HOST_CACHED` | 0.12-0.21 ms | 2.5-4 GB/s. Same code, one memory property. Whole node: 0.58 ms against 5.9 ms, **10x** |
+| Per-copy `vkMapMemory`/`vkUnmapMemory` | +4 ms per copy | Mapping once and keeping the pointer is worth thirty times the copy |
+| Allocation per upload | ~0.8 ms per block | Reusing a resident block is the difference between 0.6 ms and 1.4 ms per block |
+
+And the failure the test exists for: a shader that writes its output over its own input gives the
+right answer on the first block and a wrong one on the second, because the filter is reading values
+other invocations have already overwritten. Two buffers and a swap cost 512 KB and make the kernel
+correct without a barrier per tap; `tests/backend_gpu.cpp` runs three blocks and compares the last,
+and `NadirStation_VulkanProbe` runs a chained pair and prints the chained error.
+
+The threshold is a number, not an opinion: below 16384 samples the two copies cost more than the
+90 ns-to-4 ns difference is worth, so `fir.rrc` stays on the CPU there and reports how many blocks
+went each way in `metrics()`.
 
 Vulkan over OpenCL for three practical reasons: it is on every driver already shipped by the three
 GPU vendors (OpenCL is being dropped on some), one code base runs on AMD/NVIDIA/Intel, and a compute

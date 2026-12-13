@@ -40,6 +40,19 @@ set_tests_properties(dsp.json_chain_bpsk PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
     LABELS "dsp")
 
+# A stage on the GPU is the same stage. Only registered when the backend was built, because a test
+# for an absent plugin would always fail; on a machine without a device it prints why and passes,
+# which is the fallback contract rather than an exception.
+if(TARGET backend_vulkan)
+    add_executable(backend_gpu backend_gpu.cpp)
+    target_link_libraries(backend_gpu PRIVATE nadir_core)
+    add_dependencies(backend_gpu dsp_stages backend_vulkan)
+    add_test(NAME backend.gpu_fir COMMAND backend_gpu)
+    set_tests_properties(backend.gpu_fir PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+        LABELS "backend")
+endif()
+
 # The graph contract: a fan-out gives both readers the same bytes, two branches equal two separate
 # runs, a loop is refused by naming a node, and a list document converts without changing anything.
 add_executable(graph graph.cpp)

@@ -1,0 +1,41 @@
+// Part of NADIR Station (https://github.com/AGcovStudio/NadirStation), AGPL-3.0. See LICENSE.
+// Original work Copyright (C) 2026 AGcov (BI2QYN); plugin architecture changes Copyright (C) 2026 6467.
+//
+// The matched filter, as the GPU sees it: one complex FIR over a block that is already resident.
+//
+// Two things this shader deliberately does not do. It does not carry history -- the caller supplies
+// the overlap, because a kernel that decided where the block boundary was would make the answer
+// depend on the block size. And it does not accumulate in double, because on a GPU that halves the
+// throughput to buy precision nobody asked for: the declared tolerance against the scalar reference
+// is what says whether it is good enough, and FIR in float32 is well inside it.
+//
+// Compiled by glslc at build time into fir.spv beside the plugin. A machine without a Vulkan driver
+// never gets here; a machine with one reads the file.
+
+#version 450
+
+layout(local_size_x = 64) in;
+
+layout(binding = 0) readonly buffer In  { vec2 src[]; };
+layout(binding = 1) writeonly buffer Out { vec2 dst[]; };
+layout(binding = 2) readonly buffer Taps { float h[]; };
+
+layout(push_constant) uniform Params {
+    uint count;
+    uint tapCount;
+} p;
+
+void main() {
+    const uint i = gl_GlobalInvocationID.x;
+    if (i >= p.count) return;
+
+    // At the start of a block there is no history, so the sum stops. The caller has already put the
+    // previous block's tail in front of the data when it needed it, so this is the whole filter and
+    // not an approximation of one.
+    vec2 acc = vec2(0.0);
+    for (uint k = 0u; k < p.tapCount; ++k) {
+        if (k > i) break;
+        acc += src[i - k] * h[k];
+    }
+    dst[i] = acc;
+}

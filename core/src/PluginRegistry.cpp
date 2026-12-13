@@ -9,6 +9,8 @@
 #include <QFileInfo>
 #include <QJsonDocument>
 #include <QPluginLoader>
+
+#include <cstdio>
 #include <QJsonObject>
 
 namespace nadir {
@@ -53,6 +55,15 @@ void PluginRegistry::setSearchPaths(const QStringList& paths) {
 
 void PluginRegistry::ensureRoots() {
     if (!roots_.isEmpty() || searchPaths_.isEmpty()) return;
+    // Tear the backends down while Qt is still standing. The registry is a static, so its destructor
+    // runs after QCoreApplication's -- too late for an object that lives in a plugin. A post routine
+    // runs at the right moment, and every test and tool that scans the plugin directory gets it
+    // without having to remember.
+    if (!postRoutineRegistered_) {
+        qAddPostRoutine([] { PluginRegistry::instance().releaseBackends(); });
+        postRoutineRegistered_ = true;
+    }
+
     for (const auto& path : searchPaths_) {
         const auto canonical = QDir(path).canonicalPath();
         if (!canonical.isEmpty()) roots_.append(canonical);
@@ -184,6 +195,55 @@ bool PluginRegistry::loadFile(const QString& path, QString* error) {
     return false;
 }
 
+PluginRegistry::~PluginRegistry() {
+    // Only while Qt is still alive. The object lives in another module and holds a Vulkan device;
+    // tearing it down after the application object has gone is the one order that crashes, and a
+    // process that is already exiting does not need the device freed for it.
+    if (QCoreApplication::instance()) releaseBackends();
+}
+
+void PluginRegistry::releaseBackends() {
+    // A backend is created at load and lives as long as the registry, so it has to be destroyed
+    // before the module that allocated it goes away -- and through that module, not through this
+    // one, because they do not share a heap.
+    for (auto it = backendInstances_.begin(); it != backendInstances_.end(); ++it) {
+        if (auto* plugin = backendHooks_.value(it.key()))
+            plugin->destroyBackend(it.value());
+    }
+    backendInstances_.clear();
+    backendHooks_.clear();
+}
+
+QList<PluginRegistry::BackendRecord> PluginRegistry::backends() const {
+    QList<BackendRecord> list;
+    for (auto it = backendInstances_.begin(); it != backendInstances_.end(); ++it) {
+        BackendRecord record;
+        record.name = it.key();
+        record.available = it.value() && it.value()->available();
+        record.report = it.value() ? it.value()->report() : QStringLiteral("not created");
+        list.append(record);
+    }
+    std::sort(list.begin(), list.end(), [](const BackendRecord& a, const BackendRecord& b) {
+        return a.name < b.name;
+    });
+    return list;
+}
+
+void PluginRegistry::addBackendHooks(sdk::IBackendPlugin* plugin) {
+    // Created here rather than on first use: whether the device exists is a property of the machine
+    // and a property of the install, and a chain that asks for a backend should be told no before it
+    // starts rather than half way through a block.
+    sdk::IDspBackend* backend = plugin->createBackend();
+    if (!backend) {
+        errors_.append(QStringLiteral("a backend plugin did not create a backend"));
+        return;
+    }
+    const auto name = backend->name();
+    backendHooks_.insert(name, plugin);
+    backendInstances_.insert(name, backend);
+    pending_.provides.append(QStringLiteral("backend %1").arg(name));
+}
+
 bool PluginRegistry::adopt(QPluginLoader* loader, const QString& path) {
     QObject* instance = loader->instance();
     bool adopted = false;
@@ -209,6 +269,11 @@ bool PluginRegistry::adopt(QPluginLoader* loader, const QString& path) {
     if (auto* stages = qobject_cast<sdk::IStagePlugin*>(instance)) {
         if (!checkAbi(stages->abiVersion(), "stage")) return false;
         addStageHooks(stages, loader);
+        adopted = true;
+    }
+    if (auto* backends = qobject_cast<sdk::IBackendPlugin*>(instance)) {
+        if (!checkAbi(backends->abiVersion(), "backend")) return false;
+        addBackendHooks(backends);
         adopted = true;
     }
     return adopted;

@@ -13,6 +13,7 @@
 
 #include <nadir/core/Export.h>
 
+#include <nadir/sdk/IBackend.h>
 #include <nadir/sdk/IDspStage.h>
 #include <nadir/sdk/IPipeline.h>
 #include <nadir/sdk/IReceiver.h>
@@ -52,6 +53,22 @@ public:
     QList<sdk::DeviceField> receiverFields(const QString& id) const { return receiverFields_.value(id); }
     sdk::ReceiverInfo receiverInfo(const QString& id) const;
     QList<sdk::StageInfo> stages() const { return stageInfo_; }
+
+    // Compute backends. One instance per plugin, created at load so its availability is known before
+    // a chain asks for it -- a backend that turns out to be unusable half a block in is worse than
+    // one that was never offered.
+    struct BackendRecord {
+        QString name;            // "vulkan"
+        bool available = false;
+        QString report;          // device, driver, or the reason it is not usable
+    };
+    QList<BackendRecord> backends() const;
+    // nullptr when no plugin provides it. The pointer is owned by the registry.
+    sdk::IDspBackend* backend(const QString& name) const { return backendInstances_.value(name); }
+    // Destroys every backend through the plugin that made it. Called from the destructor, and worth
+    // calling explicitly before the application object goes away: the objects live in another module
+    // and tearing them down after Qt has left is the one order that crashes.
+    void releaseBackends();
     // The declared contract of one stage, or an empty record when no plugin provides it.
     sdk::StageInfo stageInfo(const QString& id) const { return stageDetails_.value(id); }
 
@@ -138,10 +155,13 @@ public:
 
 private:
     PluginRegistry() = default;
+    // Destroys each backend through the plugin that created it, before the loaders go away.
+    ~PluginRegistry();
     bool adopt(QPluginLoader* loader, const QString& path);
     void addPipelineHooks(sdk::IPipelinePlugin* plugin, QPluginLoader* loader);
     void addReceiverHooks(sdk::IReceiverPlugin* plugin, QPluginLoader* loader);
     void addStageHooks(sdk::IStagePlugin* plugin, QPluginLoader* loader);
+    void addBackendHooks(sdk::IBackendPlugin* plugin);
     // Refuses any file that resolves outside the directories this run was told to trust, which is
     // also what stops a symlink from turning a plugin directory into "load anything anywhere".
     bool trustedPath(const QString& path, QString* why);
@@ -166,6 +186,9 @@ private:
     QHash<QString, QList<sdk::DeviceField>> receiverFields_;
     QList<sdk::StageInfo> stageInfo_;
     QHash<QString, sdk::StageInfo> stageDetails_;
+    QHash<QString, sdk::IBackendPlugin*> backendHooks_;
+    QHash<QString, sdk::IDspBackend*> backendInstances_;
+    bool postRoutineRegistered_ = false;
 };
 
 }  // namespace nadir

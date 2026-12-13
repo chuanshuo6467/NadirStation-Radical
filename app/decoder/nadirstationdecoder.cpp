@@ -1,6 +1,7 @@
 #include "nadirstationdecoder.h"
 
 #include <nadir/core/JsonPipeline.h>
+#include <nadir/core/PluginRegistry.h>
 #include <QCoreApplication>
 #include <future>
 #include <QImageWriter>
@@ -109,6 +110,12 @@ NadirStationDecoder::NadirStationDecoder(QObject* parent) : QObject(parent) {
         if(isGoesSd())publishGoesSdUpdates();
         if(isFy4Hrit())publishFy4Updates();
     });
+}
+
+// The one door a stage has to a GPU. Answered from the registry, which created the backend at load
+// and knows whether the device is usable; nullptr is a complete answer and means "keep your own code".
+nadir::sdk::IDspBackend* NadirStationDecoder::backend(const QString& name) {
+    return nadir::PluginRegistry::instance().backend(name);
 }
 
 void NadirStationDecoder::setOutputRoot(const QString& root) {

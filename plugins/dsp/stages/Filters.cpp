@@ -21,6 +21,12 @@ using nadir::dspstages::kPi;
 
 class RrcFilter final : public IDspStage {
 public:
+    ~RrcFilter() override {
+        // The resident block is the plugin's, and the backend lives in another module, so it is
+        // handed back before this instance goes away rather than left for the device to notice.
+        if (backend_ && resident_.handle) backend_->release(&resident_);
+    }
+
     QString id() const override { return QStringLiteral("fir.rrc"); }
 
     bool configure(const QJsonObject& p) override {
@@ -37,19 +43,36 @@ public:
         taps_ = makeTaps(alpha_, span_, sps);
         // taps-1 samples of history, which is what the kernel carries across a block boundary.
         history_.assign(taps_.size() > 1 ? taps_.size() - 1 : 0, Complex{});
+        // "auto" leaves it to the host: a GPU when one is installed, the SIMD kernel when it is not.
+        backendName_ = p.value(QStringLiteral("backend")).toString(QStringLiteral("auto"));
+        gpuBlocks_ = 0;
+        cpuBlocks_ = 0;
         return !taps_.empty();
     }
 
-    void reset() override { std::fill(history_.begin(), history_.end(), Complex{}); }
+    void attach(nadir::sdk::IHost* host) override {
+        host_ = host;
+        backend_ = nullptr;      // resolved on the first block, when the host is known to have one
+    }
+
+    void reset() override {
+        std::fill(history_.begin(), history_.end(), Complex{});
+        // The resident block stays where it is: resetting a chain should not pay the allocation again.
+        gpuBlocks_ = 0;
+        cpuBlocks_ = 0;
+    }
 
     bool process(const Buffer& in, Buffer& out) override {
         if (in.kind != Buffer::Kind::Iq) return false;
         out.kind = Buffer::Kind::Iq;
         out.iq.resize(in.iq.size());
+        if (tryGpu(in, out)) return true;
+
         // The kernel, not a loop here: SSE2, AVX2 or AVX-512 depending on the machine, and the history
         // it carries is what makes the result independent of the block size.
         nadir::simd::firComplex(in.iq.data(), in.iq.size(), taps_.data(), taps_.size(),
                                 out.iq.data(), history_.empty() ? nullptr : history_.data());
+        ++cpuBlocks_;
         return true;
     }
 
@@ -57,6 +80,9 @@ public:
         QJsonObject m;
         m.insert(QStringLiteral("taps"), static_cast<int>(taps_.size()));
         m.insert(QStringLiteral("alpha"), alpha_);
+        m.insert(QStringLiteral("blocksOnCpu"), static_cast<qint64>(cpuBlocks_));
+        m.insert(QStringLiteral("blocksOnGpu"), static_cast<qint64>(gpuBlocks_));
+        if (backend_) m.insert(QStringLiteral("backend"), backend_->name());
         return m;
     }
 
@@ -65,10 +91,72 @@ public:
         return nadir::dspstages::rrcTaps(alpha, span, samplesPerSymbol);
     }
 private:
+    // The GPU path, taken only when it is worth taking. The block is assembled as history + input so
+    // the kernel needs no state of its own -- the whole reason a block's result does not depend on
+    // where the block boundaries fall -- and the first taps-1 outputs, which are the incomplete ones,
+    // are dropped on the way back.
+    //
+    // The threshold is not a guess about the card: below a few thousand samples the two copies cost
+    // more than the difference between 90 ns and 4 ns a sample, and the measurement in
+    // tools/vulkan_probe.cpp is what says where that line is.
+    bool tryGpu(const Buffer& in, Buffer& out) {
+        if (!host_ || in.iq.size() < kGpuMinimumBlock) return false;
+        if (!backend_) {
+            if (backendName_ == QLatin1String("auto")) backend_ = host_->backend(QStringLiteral("vulkan"));
+            else if (backendName_ != QLatin1String("cpu")) backend_ = host_->backend(backendName_);
+            if (backend_ && !backend_->available()) backend_ = nullptr;
+            if (!backend_) return false;
+        }
+
+        const std::size_t overlap = history_.size();
+        scratch_.resize(overlap + in.iq.size());
+        std::copy(history_.begin(), history_.end(), scratch_.begin());
+        std::copy(in.iq.begin(), in.iq.end(), scratch_.begin() + std::ptrdiff_t(overlap));
+
+        if (!backend_->upload(scratch_.data(), scratch_.size(), &resident_)) {
+            backend_ = nullptr;   // one failure is enough: fall back and stay there
+            return false;
+        }
+        if (!backend_->firComplex(&resident_, taps_.data(), taps_.size())) {
+            backend_->release(&resident_);
+            backend_ = nullptr;
+            return false;
+        }
+        gpuOut_.resize(scratch_.size());
+        if (!backend_->download(resident_, gpuOut_.data())) {
+            backend_->release(&resident_);
+            backend_ = nullptr;
+            return false;
+        }
+        std::copy(gpuOut_.begin() + std::ptrdiff_t(overlap), gpuOut_.end(), out.iq.begin());
+
+        // The history for the next block is the tail of this one's input, exactly as the scalar
+        // kernel leaves it.
+        if (overlap > 0) {
+            const std::size_t keep = std::min(overlap, in.iq.size());
+            std::copy(in.iq.end() - std::ptrdiff_t(keep), in.iq.end(),
+                      history_.begin() + std::ptrdiff_t(overlap - keep));
+        }
+        ++gpuBlocks_;
+        return true;
+    }
+
+    // Below this the copies dominate; see the probe.
+    static constexpr std::size_t kGpuMinimumBlock = 16384;
+
     float alpha_ = 0.35f;
     int span_ = 8;
+    QString backendName_ = QStringLiteral("auto");
     std::vector<float> taps_;
     std::vector<Complex> history_;
+
+    nadir::sdk::IHost* host_ = nullptr;
+    nadir::sdk::IDspBackend* backend_ = nullptr;
+    nadir::sdk::DeviceBlock resident_;
+    std::vector<Complex> scratch_;
+    std::vector<Complex> gpuOut_;
+    qint64 gpuBlocks_ = 0;
+    qint64 cpuBlocks_ = 0;
 };
 
 // ---------------------------------------------------------------------------------------------

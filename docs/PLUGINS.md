@@ -27,8 +27,8 @@ file.
 something in `app`.
 
 **Objects are created and destroyed by the plugin.** The host calls `createReceiver` /
-`createStage` / `createPipeline` and hands the pointer back through the matching `destroy…`. It never
-calls `delete` on an object it did not allocate. This is what lets a plugin be built with a static
+`createStage` / `createPipeline` / `createBackend` and hands the pointer back through the matching
+`destroy…`. It never calls `delete` on an object it did not allocate. This is what lets a plugin be built with a static
 runtime and still free its own memory on Windows.
 
 **The ABI number is checked, not assumed.** `abiVersion()` returns `nadir::sdk::kAbiVersion` as
@@ -282,6 +282,46 @@ Two things an output must do:
 - **Never grow without bound.** A file that is still being written must be closed and reopened, or
   the buffer trimmed, when a reception runs for hours.
 - **Report what it wrote.** `metrics()` is what the diagnostics page shows: files, bytes, dropped.
+
+## Adding a compute backend
+
+A backend owns device memory and runs a kernel. It is the one plugin type that can be absent without
+anything else changing: with no backend installed every chain runs on the CPU, and the About box says
+so instead of the program refusing to start. `plugins/backends/vulkan` is the worked example.
+
+```cpp
+class MyBackend final : public nadir::sdk::IDspBackend {
+    QString name() const override;                  // "vulkan"
+    nadir::sdk::BackendKind kind() const override;
+    bool available() const override;                 // false when there is no device: never fatal
+    QString report() const override;                 // one line for the log: device, driver, or why not
+    bool upload(const std::complex<float>*, std::size_t count, nadir::sdk::DeviceBlock*) override;
+    bool download(const nadir::sdk::DeviceBlock&, std::complex<float>*) override;
+    void release(nadir::sdk::DeviceBlock*) override;
+    bool firComplex(nadir::sdk::DeviceBlock*, const float* taps, std::size_t tapCount) override;
+};
+```
+
+The four rules that were learned building the Vulkan one, in the order they cost time:
+
+1. **Create the device in `createBackend()`, not on first use.** A backend that turns out to be
+   unusable half a block in is worse than one that was never offered, and `available()` has to be
+   answerable before a chain starts.
+2. **Map the staging buffer once.** Mapping and unmapping per copy measured at 4 ms for 512 KB on an
+   RTX 3060; the same copy through a pointer held across calls took 0.16 ms.
+3. **Ask for `HOST_CACHED` staging memory.** A host-visible but uncached buffer measured at 120 MB/s
+   on the way back -- the GPU writes across PCIe and the CPU reads uncached memory. Cached:
+   2.5-4 GB/s. This single property is the difference between "the GPU is slower" and "10x".
+4. **A block that is already resident is filled again, not reallocated.** `upload()` takes the same
+   `DeviceBlock` back and reuses its buffers when the size matches.
+
+And one about the kernel: a FIR writes its own past, so a shader that stores its result over its input
+is right on the first block and wrong on the second. Two buffers and a swap is the fix, and the test
+that catches the mistake is on block two, not block one.
+
+`nadir_add_plugin(backend_vulkan SOURCES VulkanBackend.cpp CAPABILITIES devices)` is the whole build;
+keep `vulkan-1.dll` out of the link line and resolve it at run time, or the plugin cannot even be
+inspected on a machine that has no driver.
 
 ## Translating plugin text
 

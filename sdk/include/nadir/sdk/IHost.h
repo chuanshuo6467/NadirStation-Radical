@@ -6,6 +6,7 @@
 // the only way it can reach the log, the product folder or the displays.
 
 #include "Events.h"
+#include "IBackend.h"
 #include "Types.h"
 
 #include <QByteArray>
@@ -56,6 +57,12 @@ public:
 
     // Constellation view: the demodulated symbols of the latest block.
     virtual void constellation(const SampleBlockPtr& symbols) = 0;
+
+    // A compute backend by name ("vulkan"), or nullptr when none is installed. A stage that can run
+    // on a GPU asks here once; a host with no card answers nullptr and the stage keeps its own code.
+    // Not pure virtual on purpose: a test host and the command-line tools have no backends and should
+    // not have to say so.
+    virtual IDspBackend* backend(const QString& name) { (void)name; return nullptr; }
 
     // The lock badge and the counters beside it.
     virtual void statistics(int lock, int goodFrames, int badFrames, float softQuality,

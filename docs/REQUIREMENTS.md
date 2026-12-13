@@ -474,11 +474,17 @@ Requirements:
 The backend is a plugin and the host learns no DSP from it:
 
 ```
-IDspBackend   prepare(plan) -> run(block) -> finish()     allocates, dispatches, synchronises
+IDspBackend        upload / download / firComplex / release     owns memory, runs a named kernel
 backends/cpu       today's code, one thread or the pool
-backends/vulkan    compute shaders; each stage carries its own SPIR-V
+plugins/backends/vulkan   compute shaders; fir.spv beside the plugin, built from fir.comp
 backends/opencl    second backend, same interface, optional
 ```
+
+**Built so far:** the Vulkan backend, one kernel (a complex FIR), and one stage that uses it when it
+is worth using (`fir.rrc`, above 16384 samples, `backend: auto | cpu | vulkan`). Measured on an RTX
+3060: 0.20 ms for a 64k-sample block against 5.9 ms scalar, 10x for the whole node including both
+copies, and 3.6e-7 worst error against the scalar reference. Not built: the segment split below, which
+is what makes a *chain* on the GPU rather than a stage.
 
 Requirements:
 
