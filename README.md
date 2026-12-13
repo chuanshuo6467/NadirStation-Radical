@@ -124,6 +124,14 @@ Documentation, by audience:
 | [Measured decoding thresholds](docs/THRESHOLDS.md) | the Es/N₀ each service needs, and how it was measured |
 | [Interface languages](docs/LANGUAGES.md) | the language file format and the translation rules |
 
+On this branch specifically:
+
+| Document | For |
+|---|---|
+| [The radical line](docs/RADICAL.md) | what this fork changes and in which order |
+| [Requirements](docs/REQUIREMENTS.md) | what the five real downlinks demand, including SSE/AVX/threads/Vulkan and the acceptance list |
+| [The chain as a graph](docs/GRAPH.md) | the execution model, the document format, and what the editor may and may not allow |
+
 ## Licence and attribution
 
 Copyright (C) 2026 AGcov (BI2QYN). The application is distributed under the [GNU Affero General Public License v3.0](LICENSE). See [Third-party notices](THIRD_PARTY_NOTICES.md) for the licences of bundled code and assets.

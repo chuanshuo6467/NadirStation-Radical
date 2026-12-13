@@ -95,7 +95,7 @@ Consequences that are the reason for the split, not decoration:
 | FY-3D DPT | 150 Msym/s QPSK | ~300 MS/s complex; 2 GHz core = 6.7 cycles/sample, so the front end cannot run on the CPU |
 | FY-3E DPT | 225 Msym/s x 2 | ~450+ MS/s; two chains must share one channeliser |
 | Recording | 300 MB/s at cs8 | NVMe is fine; disk is not the bottleneck |
-| GPU traffic | 2.4 GB/s float32 | Needs a discrete GPU; an iGPU is not enough |
+| GPU traffic | 2.4 GB/s float32 per node, ~24 GB/s across the front end | borderline on an iGPU's ~83 GB/s of shared DDR5, comfortable on a discrete card -- a measurement, not a datasheet verdict |
 | Viterbi output | ~300 Mbit/s | CPU with AVX2 is marginal; a GPU segment or a thread pool is needed |
 
 So the GPU segment is the **demodulation front end** (mixer, matched filter, timing, carrier), with
@@ -108,15 +108,52 @@ one copy to the CPU after soft symbols -- not "FFT only" and not "the whole chai
 
 ## Customisation, narrowed to what it is
 
-**The editor edits those two JSON files.** Three things, in this order of who uses them:
+**The editor edits three things, in this order of who uses them:**
 
 1. **Instrument tables** -- everyone, because it is how a new instrument appears.
 2. **Device and link settings** -- everyone, as named presets.
-3. **Chain wiring** -- advanced: pick stages, connect them, watch the bench.
+3. **Chain wiring** -- on a canvas: place stages, connect their pins, watch the bench.
 
-An arbitrary dataflow graph is deliberately out of scope: DSP has state and latency, and a general
-graph turns "why will it not lock" into an unanswerable question. A linear chain with taps covers
-these five links.
+The third one is a **graph, and this line now builds one**. What was written here before -- "an
+arbitrary dataflow graph is out of scope, DSP has state and latency, a general graph turns why-will-it-
+not-lock into an unanswerable question" -- was right about the failure it feared and wrong about the
+cause. The unanswerable version is the one with **uncontrolled scheduling**: nodes running in their
+own threads, at their own rates, with no shared notion of which block is which, so a result depends on
+timing. What makes a graph answerable is not its shape, it is its **clock**:
+
+> Every node runs once per block index, in topological order. For block *k*, node A has seen blocks
+> 0..k-1 and block *k*, always in that order, no matter how many threads exist.
+
+That single rule keeps every node's state a function of the block index, makes the output
+reproducible, bounds memory, and -- the reason it is worth adopting -- turns the parallelism we already
+needed into a property of the topology instead of a special case: **two branches for the same block
+run on two threads with no extra machinery.**
+
+So the graph is in, with four rules that are not negotiable ([`GRAPH.md`](GRAPH.md) is the normative
+version):
+
+- **No cycles.** A feedback loop is inside a stage (Gardner, Costas, AGC live there); a cycle between
+  stages is a different sample rate pretending to be one, and the editor refuses to close one.
+- **Pins are typed** (`Iq`, `Soft`, `Bits`, `Bytes`, later `Records`, `Raster`). Dragging from an
+  output lights only the inputs that can take it -- the type check the JSON validator already does,
+  shown while wiring instead of after a failed run.
+- **A join is only legal through an explicit sync node**, never by two wires meeting. Two branches
+  that decimate differently arrive with different lengths; a `blocks.sync` node declares which clock
+  the rest of the graph runs on. This is the one place a graph can lie to you, and it is closed.
+- **A rate change is declared** (`1/N`, `N/1`) so the runner can size the queues before a sample
+  flows, and the editor can show it on the wire.
+
+Everything the linear chains already are, a graph still is: a linear chain is a graph with one path,
+old documents load with a conversion rule, and the runner is the same runner. What this buys on the
+five links is concrete, not aesthetic: **FY-3E's two demodulators** are two branches over one
+channeliser; a 300 MHz capture with three signals is a channeliser fanning out to three chains; and
+"run two demodulator settings on the same recording and compare" is a graph with two branches and two
+output stages, which is the A/B test we asked for earlier, drawn instead of scripted.
+
+What we do **not** take from Blueprint-style editors: imperative exec pins and side-effect ordering.
+DSP stages here are pure functions of (state, block), so the order that matters is the data one. That
+is a simplification, not a limitation -- it is what lets the same document be scheduled across threads,
+measured per node, and exposed to a script.
 
 ## Acceleration is part of the contract: SSE / AVX / threads / Vulkan
 
@@ -144,21 +181,54 @@ Requirements:
 - **Four implementations of one function**, chosen once when a chain starts, never per block:
   `perf/simd = auto | none | sse2 | avx2 | avx512`, with `NADIR_SIMD` as an environment override for
   bisecting a difference between two machines.
-- **`auto` stops at AVX2.** AVX-512 is opt-in: it downclocks, the number of machines that have it is
-  small, and a default that is faster on one laptop and slower on another is not a default.
-- **Per-file flags only** (`-mavx2` on that one translation unit). A binary built with `-mavx2`
-  everywhere refuses to start on a pre-AVX2 machine, which is the exact bug "selectable" exists to
-  avoid. Corollary: the scalar path is what the installer ships and what the tests run.
+- **`auto` takes the highest level the binary has and the CPU reports -- AVX-512 included.** The
+  reason AVX-512 was ever feared is Intel's server parts, where a 512-bit instruction drops the core
+  clock for milliseconds afterwards. AMD Zen 4 and Zen 5 implement AVX-512 without that licence, so on
+  those machines it is simply the fastest dispatch, and a rule that refuses it would be leaving the
+  most common desktop CPU of the next few years on the table. `auto` therefore allows it on both
+  vendors, and the choice is **measured rather than assumed**:
+  - once per CPU signature, a ~50 ms micro-benchmark of the AVX-512 FIR kernel against AVX2 decides
+    whether it is kept; below 1.15x sustained, that signature is remembered as AVX2, so the licence is
+    paid once instead of on every start;
+  - the outcome and its reason are recorded (`simd=avx512`, `simd=avx2 (measured)`), and `perf/simd`
+    still overrides it by hand for a bisect.
+- **Extensions are separate switches, because they buy different kernels**: `avx512f` for FFT, FIR
+  and the mixer; `avx512bw`/`avx512vl` for masked tails and byte work; `avx512vbmi` (`vpermb`) for the
+  deinterleaver; `vnni` (`vpdpbusd`) for LDPC min-sum accumulation; `gfni` for GF(2^8) multiply via a
+  basis change, for RS syndromes. Each is required only if the CPU reports it, and each is measured
+  before it is used.
+- **AVX-512 removes the scalar tail**, which is not a detail: with masks a kernel has one code path
+  for every length, so "bit-exact against scalar" becomes arguable by inspection instead of by a tail
+  test.
+- **Per-file flags only** (`-mavx2`, `-mavx512f -mavx512bw -mavx512vl` on those translation units).
+  A binary built with `-mavx2` everywhere refuses to start on a pre-AVX2 machine, which is the exact
+  bug "selectable" exists to avoid. Corollary: the scalar path is what the installer ships and what
+  the tests run.
+- **A build constraint worth writing down**: `target_clones` is not dependable on MinGW or MSVC, so
+  each level is a separate translation unit behind an `extern "C"` entry, filled into a dispatch
+  table by the loader -- not one function with attributes.
 - **Alignment is the buffer's job, not the kernel's.** 64-byte-aligned storage, length a multiple of
-  4 samples, plus a scalar tail. A kernel that assumes alignment and faults is worse than no kernel.
+  4 samples. A kernel that assumes alignment and faults is worse than no kernel.
 - **Bit-exact where the arithmetic is integer, tolerance where it is float**, and the tolerance is a
   number in the report, per kernel family -- not "close enough". Viterbi producing a different frame
   than scalar is a bug, not a rounding difference.
 - **The regression test is `NADIR_SIMD=none`**: the same recording must give the same products
   (bit-exact for integer kernels, inside tolerance for float) as the fastest dispatch. If that test
-  does not exist, no kernel ships as the default.
+  does not exist, no kernel ships as the default. The matrix is `none`, `sse2`, `avx2`, `avx512` on a
+  machine that has all four -- which is now a normal AMD desktop, and is the reason this is testable
+  at all.
 - **Reported**: `simd=avx2` in the About box and in every manifest line, so a result can be
   reproduced on the same dispatch or explained when it cannot.
+- **Threshold to ship**: FIR and mixer >=3x scalar on AVX2 at 2048-sample blocks, >=4.5x scalar where
+  AVX-512 has a full-width datapath (Zen 5, current Intel client), and >=1.15x over that CPU's own AVX2
+  where it is double-pumped (Zen 4). Viterbi >=1.8x. Below that it stays an alternative, not the
+  default.
+
+**The first target machine is a Ryzen 7 8700G**: Zen 4, eight cores, AVX-512 present without the
+frequency licence and with a 256-bit datapath (double-pumped), so the gain is real and modest. That is
+precisely why the rule is "1.15x over AVX2, measured" rather than "AVX-512 is faster", and why the
+four-level test matrix (`none`, `sse2`, `avx2`, `avx512`) can be run on the desk instead of argued
+about in a CI document.
 - **Threshold to ship**: FIR and mixer >=3x scalar on AVX2 at 2048-sample blocks, Viterbi >=1.8x.
   Below that it stays an alternative, not the default.
 
@@ -166,16 +236,18 @@ Requirements:
 
 Three different kinds of parallelism, and conflating them is how this gets slower:
 
-1. **Inside a stage, over one block** -- tile a 1M-sample block across cores. Legal only for
-   block-independent kernels (FIR, mixer, correlator). A feedback loop (Gardner, Costas, AGC)
-   tiled across samples produces a different answer, so it declares itself `Serial` and the runner
-   never tiles it. The declaration is the whole mechanism: no heuristics, no guessing from the id.
-2. **Between stages, over consecutive blocks** -- stage 3 on block *k* while stage 2 works on block
-   *k+1*. Legal for every stage, including the serial ones, because each still sees its own blocks in
-   order. This is where the real gain is at 300 MS/s, and the current runner cannot do it: it holds
-   exactly two `Buffer`s and swaps them. A bounded queue per stage (a ring, depth 2-4) is the change.
-3. **Between chains** -- FY-3E's two demodulators, two satellites, one channeliser. One stage
-   instance per chain, never shared.
+1. **Across branches of the graph** -- two paths that share no node run on two threads for the same
+   block index. With the graph this is not a special case, it is the topological order read as a
+   schedule ([`GRAPH.md`](GRAPH.md)); the 300 MHz capture with three signals becomes three threads
+   without anyone writing a scheduler.
+2. **Between stages, over consecutive blocks** -- node 3 on block *k* while node 2 works on *k+1*.
+   Legal for every stage, including the serial ones, because each still sees its own blocks in order.
+   This is where the rest of the gain is at 300 MS/s, and it needs an edge depth of 2-4 rather than the
+   two `Buffer`s the current runner swaps.
+3. **Inside a stage, over one block** -- tile a 1M-sample block across cores. Legal only for
+   block-independent kernels (FIR, mixer, correlator). A feedback loop (Gardner, Costas, AGC) tiled
+   across samples produces a different answer, so it declares itself `Serial` and the runner never
+   tiles it. The declaration is the whole mechanism: no heuristics, no guessing from the id.
 
 Requirements:
 
@@ -184,16 +256,16 @@ Requirements:
   recording must produce the same bytes as the single-threaded run. Anything else is a bug to fix,
   not a tolerance to widen.
 - **No mutable state at module scope.** Two instances of the same stage in one process must not see
-  each other -- required by (3) above, and today each SDR plugin compiles its own `dsp.cpp`, so the
-  FFT tables and windows live in module statics. Tables belong to the instance; a test runs two
+  each other -- required by (1) and (2) above, and today each SDR plugin compiles its own `dsp.cpp`,
+  so the FFT tables and windows live in module statics. Tables belong to the instance; a test runs two
   instances interleaved on two streams and compares against two sequential runs.
 - **Cancellation between blocks and between tiles**, so a stop takes one block (<=100 ms at 6 MS/s)
   rather than the rest of the recording.
-- **Backpressure is explicit**: queue depth, blocks dropped, and a "the consumer cannot keep up"
+- **Backpressure is explicit**: edge depth, blocks dropped, and a "the consumer cannot keep up"
   status line. Silently dropping blocks at 300 MS/s is the failure mode that makes a result wrong
   without looking wrong.
 - **Threshold to ship**: an existing 6 MS/s chain >=1.5x on 4 threads, and the DPT front end >=2x
-  from stage pipelining alone -- before a GPU is bought to solve the same problem.
+  from the graph and edge depth alone -- before a GPU is bought to solve the same problem.
 
 ### Vulkan
 
@@ -216,8 +288,15 @@ Requirements:
   "FFT only" and not "the whole chain". At 225 Msym/s x2 the CPU has 6.7 and then 3.3 cycles per
   sample, so the front end is the part that must leave.
 - **A named card, a measured number**: FY-3D DPT (150 Msym/s) at >=1x real time on a mid-range
-  discrete GPU, with the card and driver in the report. An integrated GPU is not covered by this
-  line, and saying so is cheaper than a user discovering it.
+  discrete GPU, with the card and driver in the report.
+- **The integrated GPU on this desk is in scope until measured otherwise.** The 8700G carries a
+  Radeon 780M (Vulkan 1.3, no dedicated memory). The front end at 300 MS/s moves about 4.8 GB/s per
+  node and about 24 GB/s across five of them, against roughly 83 GB/s of DDR5 -- too close to call
+  from a datasheet, but far from hopeless, since the compute itself is a small fraction of what the
+  part can do. So the rule is: run it, report the multiple of real time it achieves, and let the
+  number decide. What is *not* promised is that it fits alongside a running display and a decoder on
+  the same cores; on an iGPU the device budget and the host budget are the same budget, and the
+  pre-flight estimate has to say so.
 - **Fallback is not an error**: loader absent, shader missing, device lost -> CPU path, chain
   continues, the log names the segment that fell back and why. Device loss resumes from the last
   completed block instead of restarting a twenty-minute run.
@@ -278,7 +357,8 @@ a wish list.
 |---|---|---|
 | **Blocks carry no sample index** | gap accounting, TLE at recording time, resume offsets, A/B alignment, product timestamps -- all four depend on knowing where in the stream a block sits | a block header (index, stream id, estimated wall clock) |
 | **No buffer contract**: three `std::vector`s, two buffers, swapped | SIMD alignment, zero-allocation steady state, in-place/passthrough, device-resident data | `Buffer` + a pool owned by the runner |
-| **A chain is one linear list** | FY-3E's two demodulators, and any 300 MHz capture with more than one signal | pipeline spec (branches from one input, or two inputs) |
+| **A chain is one linear list** | FY-3E's two demodulators, a 300 MHz capture with several signals, A/B on one recording -- and `JsonPipeline::process` walks a single vector of stages | the graph runner ([`GRAPH.md`](GRAPH.md)) |
+| **A stage has exactly one input and one output** | a channeliser fans out to N chains; a sync node joins N branches; `StageInfo::accepts/produces` are single values today | `Types.h`: kind lists, `fromPort`/`toPort` |
 | **No per-stage cost** | "why is it slow", the bench, A/B -- `metrics()` has no time in it | `metrics()` + runner |
 | **No cancellation or timeout** | a twenty-minute DPT run cannot be stopped promptly, and one hung stage holds everything | runner |
 | **No reconfigure without restart** | tuning a threshold costs the recording position, so nobody tunes | stage API + runner rewind |
@@ -321,13 +401,19 @@ tuning story above stay unbuildable.
 5. `perf/simd`, `perf/threads`, `perf/backend` all take effect, all are reported, and a machine
    without AVX2 runs every chain in this file -- slower, not refused.
 6. Two instances of one stage in one process do not see each other's state.
+7. A v1 linear document loads, converts to a graph, runs, and saves as v2 without changing a byte of
+   output; the runner and the editor both refuse a cycle and a join without a sync node, naming the
+   node.
+8. A two-branch document produces the same bytes as the two branches run separately, and does so with
+   `lockstep` and `pipelined` alike -- differing only in wall clock.
 
 **Then the five links:**
 
-7. A 20 GB recording of FY-3D DPT runs to completion, can be interrupted and resumed, and produces
+9. A 20 GB recording of FY-3D DPT runs to completion, can be interrupted and resumed, and produces
    a manifest that says what it made and what it skipped.
-8. That chain is described by `<satellite>.json` + `<instrument>.json`, with no host change.
-9. Its front end runs as a GPU segment with one copy to the CPU, at no less than 1x real time on a
+10. That chain is described by `<satellite>.json` + `<instrument>.json`, with no host change.
+11. Its front end runs as a GPU segment with one copy to the CPU, at no less than 1x real time on a
    named card -- and falls back to CPU with a line in the log when Vulkan is not there.
-10. FY-4 LRIT round-trips through the existing encoder byte for byte.
-11. FY-3E's two demodulators run as two chains sharing one channeliser, on a card that fits.
+12. FY-4 LRIT round-trips through the existing encoder byte for byte.
+13. FY-3E's two demodulators run as two branches of one graph over one channeliser, on a card that
+   fits.

@@ -21,6 +21,18 @@ downlinks rather than from taste. This file says how the missing parts get built
 
 ## What is missing, and how it should be built
 
+### 0. The chain becomes a graph
+
+A linear list cannot draw FY-3E's two demodulators, a 300 MHz capture with several signals, or the
+same recording through two parameter sets. The chain becomes a graph of typed pins with one clock:
+every node is called once per block index, in topological order, at any thread count. A cycle is
+refused; a join must go through an explicit sync node; a rate change is declared on the wire.
+
+The normative model, the document format and the editor's rules are in [`GRAPH.md`](GRAPH.md). Two
+consequences for the rest of this file: branch parallelism stops being a special case (it is the
+topological order read as a schedule), and "why is it slow" gets a per-node answer, because every
+node already carries its own metrics.
+
 ### 1. The interface as a plugin surface
 
 Today a plugin can declare *settings* (`DeviceField`) but not a *page*. That is the gap between
@@ -43,7 +55,7 @@ Per-sample kernels (mixer/NCO, FIR, resampler, correlator, DC block) get four im
 same function: `scalar`, `sse2`, `avx2`, `avx512`. One dispatch table picks at start:
 
 ```
-perf/simd = auto | none | sse2 | avx2 | avx512      (auto stops at avx2, see REQUIREMENTS.md)
+perf/simd = auto | none | sse2 | avx2 | avx512      (auto: measured per CPU, AVX-512 included)
 NADIR_SIMD=scalar                                    (environment override, for bisecting)
 ```
 
@@ -56,11 +68,14 @@ kernel set is live.
 
 Two kinds, and they are different problems:
 
-- **Between stages**: stage 3 on block *k* while stage 2 works on block *k+1*. Every stage stays
-  serial internally and still sees its blocks in order, so this is legal even for Gardner and Costas
-  -- and at 300 MS/s it is where most of the gain is. It needs a bounded queue and a ring of buffers
-  per stage; today's runner holds exactly two buffers and swaps them, which caps it at one stage at
-  a time. `--threads N`, default `min(4, cores-1)`.
+- **Between branches**: the graph's topological order is the schedule -- two paths with no shared node
+  run for the same block index on two threads. This replaces the hand-written pipeline the linear
+  runner needed.
+- **Between stages**: node 3 on block *k* while node 2 works on *k+1*. Every stage stays serial
+  internally and still sees its blocks in order, so this is legal even for Gardner and Costas -- and
+  at 300 MS/s it is where most of the remaining gain is. It needs an edge depth of 2-4; today's runner
+  holds exactly two buffers and swaps them, which caps it at one node at a time. `--threads N`,
+  default `min(4, cores-1)`.
 - **Inside a stage, over one block**: only where the stage is block-independent and says so in its
   declaration. A feedback loop tiled across samples produces a different answer, so it stays serial
   and the runner does not guess.
@@ -99,13 +114,15 @@ VRAM. The cost is verbose setup, which is paid once in `backends/vulkan`.
    memory.
 1. Bring 2.2.1's two commits in: USRP B210 as the seventh input plugin, offline CADU as
    `bits.pack` + `frames.cadu` + `crc.verify` on a chain instead of a 499-line page.
-2. SIMD dispatch, one kernel family at a time (FIR and the mixer first, they are the hot ones;
+2. The graph runner: ports on stages, typed pins, lockstep scheduling, the sync node, a v1→v2
+   conversion. Headless first -- a graph is a JSON file, so it runs before any canvas exists.
+3. SIMD dispatch, one kernel family at a time (FIR and the mixer first, they are the hot ones;
    Viterbi after, because at 300 Mbit/s it stops being a rounding question).
-3. Threads: the buffer ring and per-stage queues so stages pipeline over consecutive blocks, then
-   tiles for the stages that declare themselves block-independent.
-4. Vulkan backend for the front-end segment, measured against the CPU path on the same recording and
+4. Threads: branches in parallel and edge depth for cross-block pipelining, both read off the graph.
+5. Vulkan backend for the front-end segment, measured against the CPU path on the same recording and
    on the same card.
-5. `IUiPlugin` + the schema, and move the four drawing views behind it.
+6. The canvas and `IUiPlugin`: palette, typed pins, wire inspector, breakpoints, live badges, and the
+   four drawing views behind `IUiPlugin`.
 
 Each step ships behind a setting that defaults to today's behaviour until it is measured, then the
 default flips. Nothing merges on "it compiles", and nothing is called faster until a recording says
