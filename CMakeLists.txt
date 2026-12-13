@@ -429,6 +429,15 @@ endif()
 # build found it -- the same condition the executable used to apply to itself.
 add_subdirectory(plugins/sdr)
 
+# What the build can load, and what one of its inputs does when it runs. The registry and the log
+# are the only host pieces it needs, which is the point: a driver is checked without the window.
+add_executable(NadirStation_InputProbe tools/input_probe.cpp src/pluginregistry.cpp src/runtime_logger.cpp)
+target_link_libraries(NadirStation_InputProbe PRIVATE nadir_sdk Qt6::Core)
+target_include_directories(NadirStation_InputProbe PRIVATE src)
+if(WIN32)
+    target_link_libraries(NadirStation_InputProbe PRIVATE dbghelp)
+endif()
+
 # Live measurement harness: connects to the receiver and feeds the decoder the way the
 # application does, so the rates at which it locks can be measured rather than argued.
 add_executable(NadirStation_LiveProbe
