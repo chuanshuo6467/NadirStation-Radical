@@ -12,6 +12,14 @@ removes a step the operator has to take, or it removes a way to be silently wron
 target, not a record of work done. The code is still being assembled on top of 2.2.1, and the gaps
 between it and the text below are listed at the end rather than hidden in it.
 
+Contents: [who it is for](#who-this-is-for-and-on-what) · [the links](#the-links-and-the-one-thing-each-forces) ·
+[what they demand](#what-those-links-demand) · [a season of running](#running-it-for-a-season) ·
+[what a chain must not lose](#what-the-chain-must-not-lose) · [inputs from strangers](#inputs-from-strangers) ·
+[plugins are code](#plugins-are-code-and-code-runs) · [the model](#the-model-one-new-downlink--three-files-no-host-change) ·
+[acceleration](#acceleration-is-part-of-the-contract-sse--avx--threads--vulkan) ·
+[shipping](#shipping-to-a-community) · [what is still missing](#what-the-code-does-not-have-yet) ·
+[acceptance](#acceptance-in-order)
+
 ## Who this is for, and on what
 
 This is an open-source receiver, not a demo tuned to one desk. The five links are the ones that drove
@@ -84,8 +92,23 @@ performance is sized against: 2x oversampling means 300-450 MS/s of complex samp
   continuity, dedup, and a gap record in the product manifest -- otherwise a user cannot tell a
   complete image from one missing rows.
 - **Streaming**: hundreds of GB. Seek, chunk, resume after interruption, progress with an estimate.
+- **A truncated recording is detectable, not mysterious.** A power cut, a full disk or a yanked USB
+  leaves a file whose header claims more samples than exist -- and it arrives here from strangers all
+  the time. Compare the header with the file length, decode what is there, and record where the data
+  stops rather than reporting a decode failure with no cause.
 - **The TLE of the recording, not of today**: a replay decoded hours later with the current TLE
   lands tens of kilometres off. This is correctness, not convenience.
+- **A TLE has an age, and it is data.** Epoch, source, checksum and the object it was meant for are
+  stored with the pass; a set older than a stated age produces a warning with the number of days, and
+  no TLE means no geometry at all rather than a plausible guess. Same for the format: TLE text and OMM
+  describe the same orbit, so the reader takes both.
+- **Storage has a lifecycle, and it is never silent.** A pass at 300 MB/s is 40 GB one hour; the
+  program says what a recording will take before it starts, preallocates where the filesystem needs it,
+  and a retention policy that deletes anything is opt-in, per folder, with a preview of what it would
+  remove.
+- **Products get an index, because there will be thousands.** A local catalogue -- product, satellite,
+  channel, instrument, pass, provenance -- so "what did I receive on 3 March, and with which chain" is
+  a query rather than `ls` through twenty folders. It is a file, not a service.
 - **Encryption and degradation**: FY-4 LRIT ships encrypted; GK-2A takes a key. With no key, decode
   what is clear and say which part is not.
 
@@ -102,6 +125,17 @@ performance is sized against: 2x oversampling means 300-450 MS/s of complex samp
   data; L2 is derived products (SST, cloud mask, rain rate), which this line does not build and must
   not preclude. The README already claims Level-1 and Level-2, so the vocabulary needs a definition
   rather than a badge.
+- **Never quietly below the instrument's bit depth.** Ten-bit channels rendered into an 8-bit PNG lose
+  two bits and nobody notices, because the picture still looks right. Display and export default to a
+  depth that keeps every code value, say so when a lossy format is chosen, and carry the depth in the
+  metadata.
+- **A quality mask travels with the pixels.** Saturated pixels, dead detectors, missing scan lines and
+  fill values are part of the data, not something a later reader guesses from a black pixel. One mask
+  per product, with the flags as a table, is enough and is what makes a product comparable between
+  passes.
+- **A product states its own quality.** Frames received against expected, per-virtual-channel counts,
+  SNR and BER over the pass, missing lines, clip fraction: written into the manifest and the metadata,
+  then a marginal image is labelled marginal instead of being trusted because it exists.
 - **Interoperable output**: `.C10`, MERSI `.bin`, HDF5/NetCDF. A user hands results to other software.
 - **Unattended operation**: start and stop on a pass, retry, stop before the disk fills.
 - **Diagnostics, not `no lock`**: constellation, eye, EVM, spectrum, BER curve. Tuning a threshold
@@ -109,6 +143,35 @@ performance is sized against: 2x oversampling means 300-450 MS/s of complex samp
 - **A/B**: run twice, change one parameter, compare results and timings side by side.
 - **VRAM budget and degradation**: 300 MS/s x float32 x several chains does not fit; chunk, half
   precision, or upload cs8 -- never crash.
+
+## Running it for a season
+
+A pass is ten minutes; a season is four hundred of them, on a machine that also does other things, run
+by someone who will not read this file.
+
+- **`--safe-mode` and `--no-plugins`.** When something breaks, the first question is whether a plugin
+  did it. Starting with none of them, and with default settings, answers that in one line -- and it is
+  the first thing a support thread should be able to ask for.
+- **Settings carry a version, and unknown keys survive.** A newer build must not silently drop a key it
+  does not know, and a downgrade must not eat the operator's configuration. Migrations are functions,
+  applied in order, with a test per migration.
+- **Portable mode**: a marker file beside the executable moves settings, logs and products under it, so
+  a club laptop or a USB stick carries its own configuration instead of writing into somebody's
+  AppData. The About page says which of the two is in use.
+- **Scheduled passes are a plan, not a hope.** A pass list with a device assigned to each, conflicts
+  detected before the antenna moves, and the pre-arm window from the signal section. With one SDR and
+  two satellites overhead at once, the program says which one it is dropping instead of discovering it
+  at AOS.
+- **A device that disappears mid-pass is a normal event.** USB unplugged, network server gone, card
+  removed: stop, keep the partial recording, write down why, and leave the chain loadable.
+- **Thermal and clock state are measured and reported.** A laptop that throttles at minute four
+  produces a pass that looks like a signal problem; the effective clock, and any GPU downclock, are
+  recorded beside the timings so the manifest can be read correctly a month later.
+- **An eight-hour soak, on a desk or in CI.** Memory flat, threads joined, file handles and GPU devices
+  not growing. Unattended software is judged by hour eight, not minute one.
+- **The package test runs on a clean machine**: no Qt installed, no compiler, a fresh user account.
+  That one test catches the class of bug found today -- a release staging that copied the executable and
+  forgot the plugins, which reads as a broken build rather than as a missing folder.
 
 ## What the chain must not lose
 
@@ -574,6 +637,11 @@ a wish list.
 | **DLL search order is only partly hardened** | the working directory is out of the search order now; `PATH` is still in, because a development build finds Qt there | `SetDefaultDllDirectories` with the packaging work, when the Qt runtime is guaranteed beside the executable |
 | **No published index and no first-run list** | every loaded library has a SHA-256 in the log, but there is nothing to compare it against and no dialog the first time a machine loads plugins | `plugins/index.json` + one dialog |
 | **The release staging copies no plugins at all** | `installer/stage-release.ps1` collects the executable, the Qt runtime and the resources, and not `plugins/` -- an installer built from this line would ship an application with no inputs, no chains and no stages, and it would look like a broken build rather than a missing copy | staging script: `plugins/*.dll` **and their `.json`** |
+| **Settings are a flat bag of keys, unversioned** | no migration path, so a format change loses a configuration and a downgrade eats the keys it did not expect | a version in the settings, migrations in order, unknown keys preserved |
+| **No safe mode** | the first question about any breakage -- "is it a plugin?" -- cannot be answered without moving files by hand | `--no-plugins`, `--safe-mode` |
+| **No product index** | after a season, finding "3 March, channel 2" means reading directory names | a local catalogue written with each product |
+| **Outputs drop bits and carry no quality** | a 10-bit channel through an 8-bit PNG, with no QA mask and no per-pass frame counts | outputs + instrument schema |
+| **No soak test, no package test** | the two failures that only appear after hours or after installation | CI: eight hours, and a clean machine |
 
 The three that unblock the most are also the cheapest: **a sample index on the block, a buffer with
 an alignment and a capacity, and a timer on `metrics()`**. They are a header field, an allocator and
@@ -634,16 +702,24 @@ tuning story above stay unbuildable.
     and says in one sentence that a plugin is a program.
 18. A chain document, opened on a machine with none of its plugins installed, lists what is missing by
     id and version and runs nothing -- rather than starting and failing halfway.
+19. A recording truncated halfway decodes to where the data ends, and the manifest says which sample it
+    stopped at; a TLE older than the stated age triggers a warning with the number of days.
+20. A ten-bit channel exported as PNG either keeps ten bits or warns that it does not, a QA mask travels
+    with the pixels, and the product states frames received against expected.
+21. `--safe-mode --no-plugins` starts with no inputs and a default configuration; a settings file from
+    the previous version loads, migrates, and keeps a key this build does not know.
+22. An installed package on a clean machine -- no Qt, no compiler, a new user -- loads every chain,
+    runs one, and the eight-hour soak ends with memory and handles flat within 5%.
 
 **Then the five links:**
 
-19. A 20 GB recording of FY-3D DPT runs to completion, can be interrupted and resumed, and produces
+23. A 20 GB recording of FY-3D DPT runs to completion, can be interrupted and resumed, and produces
     a manifest that says what it made and what it skipped.
-20. That chain is described by `<satellite>.json` + `<instrument>.json`, with no host change.
-21. Its front end runs as a GPU segment with one copy to the CPU, at no less than 1x real time on a
+24. That chain is described by `<satellite>.json` + `<instrument>.json`, with no host change.
+25. Its front end runs as a GPU segment with one copy to the CPU, at no less than 1x real time on a
     named card -- and falls back to CPU with a line in the log when Vulkan is not there.
-22. FY-4 LRIT round-trips through the existing encoder byte for byte.
-23. FY-3E's two demodulators run as two branches of one graph over one channeliser, on a card that
+26. FY-4 LRIT round-trips through the existing encoder byte for byte.
+27. FY-3E's two demodulators run as two branches of one graph over one channeliser, on a card that
     fits.
-24. A sixth link, written by someone who is not us, as a JSON pair plus at most one plugin, and merged
+28. A sixth link, written by someone who is not us, as a JSON pair plus at most one plugin, and merged
     without touching the host. This is the one that decides whether any of the above mattered.
