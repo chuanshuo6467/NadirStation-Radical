@@ -1,6 +1,7 @@
 // The Images page and everything that loads, processes, projects and saves observations.
 #include <nadir/core/I18n.h>
 #include "mainwindow.h"
+#include <nadir/core/Settings.h>
 #include "mainwindow_common.h"
 #include "polarhrpt.h"
 
@@ -123,7 +124,7 @@ QWidget* MainWindow::makeImagePage() {
     rl->addWidget(label(nadir::tr_("RGB composite"), "SectionTitle"));
     rgbFormula_ = new QLineEdit;
     rgbFormula_->setPlaceholderText(nadir::tr_("ch2, ch2, ch1"));
-    rgbFormula_->setText(QSettings(QStringLiteral("AGcov"), QStringLiteral("NadirStation"))
+    rgbFormula_->setText(nadir::settings()
                              .value(QStringLiteral("images/rgbFormula"), nadir::tr_("ch2, ch2, ch1")).toString());
     rgbFormula_->setToolTip(nadir::tr_("Red, green, blue: one expression each, separated by commas (one expression gives a grey picture).\n"
         "Channels are named ch1, ch2 … as listed below and read as 0 … 1.\n"
@@ -1160,7 +1161,7 @@ void MainWindow::composeRgbFromFormula() {
         statusBar()->showMessage(nadir::tr_("RGB formula: %1").arg(error), 10000);
         return;
     }
-    QSettings(QStringLiteral("AGcov"), QStringLiteral("NadirStation")).setValue(QStringLiteral("images/rgbFormula"), formula);
+    nadir::settings().setValue(QStringLiteral("images/rgbFormula"), formula);
     QString tag = formula.toLower();
     tag.replace(QRegularExpression(QStringLiteral("[^a-z0-9.]+")), QStringLiteral("_"));
     tag = tag.left(60);

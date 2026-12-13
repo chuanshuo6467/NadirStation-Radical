@@ -19,6 +19,23 @@ No account, no network connection, no admin rights and no particular vendor are 
 wide-band DPT links are the one exception to the CPU floor and say so in their own document: 150-225
 Msym/s needs SIMD, threads, or a GPU.
 
+## When it does not start
+
+Three lines, in the order a support thread needs them:
+
+```
+NADIR_Station --version          what this build is, and which Qt it was built against
+NADIR_Station --list-plugins     every plugin found, its ABI, its SHA-256, what it provides, and
+                                 which settings file is being read
+NADIR_Station --safe-mode        no plugins, and a throwaway configuration: nothing of yours is
+                                 read or written, so the answer to "is it a plugin or my settings?"
+                                 is one command away
+```
+
+`--no-plugins` is the same minus the configuration switch. A plugin that was refused appears under
+`--list-plugins` with the reason: a sidecar whose ABI or Qt version does not match, or a file outside
+the plugin directory.
+
 ## Supported downlinks
 
 | Satellite | Link | Frequency | Modulation and coding |

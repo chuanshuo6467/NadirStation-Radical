@@ -1,6 +1,7 @@
 // Main window: construction, satellite selection, receiving and decoding control.
 #include <nadir/core/I18n.h>
 #include "mainwindow.h"
+#include <nadir/core/Settings.h>
 #include "datapaths.h"
 #include "receiveroptions.h"
 #include "snrtrend.h"
@@ -21,7 +22,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     qRegisterMetaType<std::shared_ptr<std::vector<std::complex<float>>>>("FY2IQPtr");
     qRegisterMetaType<std::vector<float>>("FY2FloatVector");
     decoder_ = std::make_unique<NadirStationDecoder>();
-    QSettings appSettings(QStringLiteral("AGcov"), QStringLiteral("NadirStation"));
+    QSettings& appSettings = nadir::settings();
     outputRootPath_ = nadirstation::observationDataRoot(appSettings.value(QStringLiteral("paths/outputRoot")).toString());
     plutoIp_ = appSettings.value(QStringLiteral("pluto/ip"), QStringLiteral(NADIRSTATION_DEFAULT_PLUTO_IP)).toString();
     QDir().mkpath(outputRootPath_);
@@ -451,7 +452,7 @@ void MainWindow::applySatelliteSelection() {
     // at 35 dB.
     if (gain_ && satelliteSelected_) {
         const QString source = currentSourceId();
-        QSettings s(QStringLiteral("AGcov"), QStringLiteral("NadirStation"));
+        QSettings& s = nadir::settings();
         const QVariant saved = s.value(QStringLiteral("rx/gainDb/%1/%2").arg(source).arg(satelliteId));
         if (saved.isValid()) gain_->setValue(saved.toDouble());
         else if (satelliteId == 11 && (source == QLatin1String("pluto") || source == QLatin1String("pluto-usb")))
@@ -937,7 +938,7 @@ void MainWindow::startFileInput() {
     if (decoder_ && !decoder_->enabled()) {
         const float alpha = rrcAlpha_ ? rrcAlpha_->currentText().toFloat() : 0.5f;
         const float pll = pllBandwidth_ ? pllBandwidth_->currentText().toFloat() : 0.02f;
-        const bool saveFrames = QSettings(QStringLiteral("AGcov"), QStringLiteral("NadirStation"))
+        const bool saveFrames = nadir::settings()
             .value(QStringLiteral("record/decodedFrames"), false).toBool();
         QMetaObject::invokeMethod(decoder_.get(), [this, alpha, pll, saveFrames] {
             decoder_->setFrameExport(saveFrames);
@@ -1301,7 +1302,7 @@ void MainWindow::startDecode() {
     if (!requireSatellite(nadir::tr_("startDecode"))) return;
     const float alpha = rrcAlpha_ ? rrcAlpha_->currentText().toFloat() : 0.5f;
     const float pll = pllBandwidth_ ? pllBandwidth_->currentText().toFloat() : 0.02f;
-    const bool saveFrames = QSettings(QStringLiteral("AGcov"), QStringLiteral("NadirStation"))
+    const bool saveFrames = nadir::settings()
         .value(QStringLiteral("record/decodedFrames"), false).toBool();
     QMetaObject::invokeMethod(decoder_.get(), [this, alpha, pll, saveFrames] {
         decoder_->setFrameExport(saveFrames);

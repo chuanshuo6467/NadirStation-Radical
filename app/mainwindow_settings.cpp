@@ -1,5 +1,6 @@
 // The Settings page: ground station, output folder, station log, attribution.
 #include "mainwindow.h"
+#include <nadir/core/Settings.h>
 #include "mainwindow_common.h"
 #include <QHostAddress>
 #include <QMessageBox>
@@ -38,7 +39,7 @@ QWidget* MainWindow::makeSettingsPage() {
         connect(combo, &QComboBox::currentIndexChanged, this, [this, combo](int index) {
             const auto code = combo->itemData(index).toString();
             if (code.isEmpty() || code == nadir::I18n::instance().language()) return;
-            QSettings(QStringLiteral("AGcov"), QStringLiteral("NadirStation"))
+            nadir::settings()
                 .setValue(QStringLiteral("ui/language"), code);
             // Every page is built with its text already translated, which is what keeps the strings
             // in the source and out of a reflection pass. The price is that a change takes effect on
@@ -109,7 +110,7 @@ QWidget* MainWindow::makeSettingsPage() {
             }
             plutoIp_ = address.toString();
             addressEdit->setText(plutoIp_);
-            QSettings(QStringLiteral("AGcov"), QStringLiteral("NadirStation"))
+            nadir::settings()
                 .setValue(QStringLiteral("pluto/ip"), plutoIp_);
             statusBar()->showMessage(nadir::tr_("Pluto IP saved. It applies the next time Pluto IP reception starts."), 7000);
         };
@@ -123,7 +124,7 @@ QWidget* MainWindow::makeSettingsPage() {
     // Ground station for the Passes page (orbit prediction). Saved as it is edited; the passes are
     // recomputed in the background, so typing here never waits for the prediction.
     {
-        QSettings s(QStringLiteral("AGcov"), QStringLiteral("NadirStation"));
+        QSettings& s = nadir::settings();
         auto* stationFrame = new QFrame;
         stationFrame->setObjectName(QStringLiteral("Card"));
         auto* sl = new QVBoxLayout(stationFrame);
@@ -167,7 +168,7 @@ QWidget* MainWindow::makeSettingsPage() {
         stHint->setObjectName(QStringLiteral("Note"));
         sl->addWidget(stHint);
         auto applyStation = [this, stHint] {
-            QSettings st(QStringLiteral("AGcov"), QStringLiteral("NadirStation"));
+            QSettings& st = nadir::settings();
             st.setValue(QStringLiteral("station/latDeg"), stationLat_->value());
             st.setValue(QStringLiteral("station/lonDeg"), stationLon_->value());
             st.setValue(QStringLiteral("station/altM"), stationAlt_->value());
@@ -203,11 +204,11 @@ QWidget* MainWindow::makeSettingsPage() {
     pathHint->setObjectName(QStringLiteral("Note"));
     outputLayout->addWidget(pathHint);
     auto* exportFrames = new QCheckBox(nadir::tr_("Save decoded frames (CADU or native format)"));
-    exportFrames->setChecked(QSettings(QStringLiteral("AGcov"), QStringLiteral("NadirStation"))
+    exportFrames->setChecked(nadir::settings()
                                  .value(QStringLiteral("record/decodedFrames"), false).toBool());
     exportFrames->setToolTip(nadir::tr_("Writes frame files for the next decode session, alongside observation products."));
     connect(exportFrames, &QCheckBox::toggled, this, [](bool enabled) {
-        QSettings(QStringLiteral("AGcov"), QStringLiteral("NadirStation")).setValue(QStringLiteral("record/decodedFrames"), enabled);
+        nadir::settings().setValue(QStringLiteral("record/decodedFrames"), enabled);
     });
     outputLayout->addWidget(exportFrames);
     // 3x3 median filter on the finished images. Not remembered: it is on again at every start.
@@ -349,7 +350,7 @@ QWidget* MainWindow::makeSettingsPage() {
         }
         outputRootPath_ = QFileInfo(path).absoluteFilePath();
         outputPathEdit_->setText(QDir::toNativeSeparators(outputRootPath_));
-        QSettings settings(QStringLiteral("AGcov"), QStringLiteral("NadirStation"));
+        QSettings& settings = nadir::settings();
         settings.setValue(QStringLiteral("paths/outputRoot"), outputRootPath_);
         NadirStationDecoder* decoder = decoder_.get();
         const QString appliedPath = outputRootPath_;

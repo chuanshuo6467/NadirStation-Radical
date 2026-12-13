@@ -14,6 +14,7 @@ set_target_properties(nadir_dsp PROPERTIES OUTPUT_NAME nadir_dsp)
 add_library(nadir_core SHARED
     src/I18n.cpp
     src/PluginRegistry.cpp
+    src/Settings.cpp
     src/ReceiverBridge.cpp
     src/IqFile.cpp
     src/JsonPipeline.cpp

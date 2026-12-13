@@ -27,6 +27,8 @@
 #include <QHBoxLayout>
 #include <QMetaObject>
 #include <QScrollArea>
+#include <nadir/core/Settings.h>
+
 #include <QSettings>
 #include <QThread>
 #include <QVBoxLayout>
@@ -94,11 +96,11 @@ QWidget* MainWindow::makeControlPanel() {
     sourceForm.row(nadir::tr_("Input"), inputSource_);
 
     dcBlocking_ = new QCheckBox(nadir::tr_("DC blocking"));
-    dcBlocking_->setChecked(QSettings(QStringLiteral("AGcov"), QStringLiteral("NadirStation"))
+    dcBlocking_->setChecked(nadir::settings()
                                 .value(QStringLiteral("rx/dcBlocking"), false).toBool());
     dcBlocking_->setToolTip(nadir::tr_("Removes the narrow DC spike from live or recorded IQ. Applies when reception starts."));
     connect(dcBlocking_, &QCheckBox::toggled, this, [](bool enabled) {
-        QSettings(QStringLiteral("AGcov"), QStringLiteral("NadirStation")).setValue(QStringLiteral("rx/dcBlocking"), enabled);
+        nadir::settings().setValue(QStringLiteral("rx/dcBlocking"), enabled);
     });
     sourceForm.row(QString(), dcBlocking_);
 
@@ -148,14 +150,14 @@ QWidget* MainWindow::makeControlPanel() {
     freqShift_->setDecimals(0);
     freqShift_->setSingleStep(50.0);
     freqShift_->setSuffix(nadir::tr_(" kHz"));
-    freqShift_->setValue(QSettings(QStringLiteral("AGcov"), QStringLiteral("NadirStation")).value(QStringLiteral("rx/frequencyShiftKHz"), 0.0).toDouble());
+    freqShift_->setValue(nadir::settings().value(QStringLiteral("rx/frequencyShiftKHz"), 0.0).toDouble());
     freqShift_->setToolTip(nadir::tr_("Decoder frequency shift: the receiver is tuned this far from the centre frequency and the "
                                           "signal is moved back in software, so the DC spike lands beside the signal instead of on it. "
                                           "Choose more than half the signal's width and less than half the sample rate minus half the "
                                           "signal's width (for example 400 kHz for FY-2 S-VISSR at 2.5 MS/s). Applies on the next Start; "
                                           "not used for file input."));
     connect(freqShift_, QOverload<double>::of(&QDoubleSpinBox::valueChanged), this, [](double v) {
-        QSettings(QStringLiteral("AGcov"), QStringLiteral("NadirStation")).setValue(QStringLiteral("rx/frequencyShiftKHz"), v);
+        nadir::settings().setValue(QStringLiteral("rx/frequencyShiftKHz"), v);
     });
     tuneForm.row(nadir::tr_("Frequency shift"), freqShift_);
 
@@ -172,7 +174,7 @@ QWidget* MainWindow::makeControlPanel() {
         if (receiver_ && receiver_->isRunning()) receiver_->setGainLive(v);
         const int sat = satelliteSelector_ ? satelliteSelector_->currentData().toInt() : 0;
         if (sat > 0) {
-            QSettings s(QStringLiteral("AGcov"), QStringLiteral("NadirStation"));
+            QSettings& s = nadir::settings();
             s.setValue(QStringLiteral("rx/gainDb/%1/%2")
                            .arg(currentSourceId().isEmpty() ? QStringLiteral("none") : currentSourceId()).arg(sat), v);
         }
@@ -256,7 +258,7 @@ QWidget* MainWindow::makeControlPanel() {
             QMetaObject::invokeMethod(target, [target, path] { target->setGk2aKeyPath(path); }, Qt::QueuedConnection);
         else target->setGk2aKeyPath(path);
     };
-    applyKey(QSettings(QStringLiteral("AGcov"), QStringLiteral("NadirStation")).value(QStringLiteral("gk2a/keyPath")).toString());
+    applyKey(nadir::settings().value(QStringLiteral("gk2a/keyPath")).toString());
 
     // ---- Demodulator ----
     lay->addSpacing(6);
@@ -299,7 +301,7 @@ QWidget* MainWindow::makeControlPanel() {
     lay->addWidget(rule());
     lay->addWidget(label(nadir::tr_("IQ recording"), "SectionTitle"));
     {
-        QSettings rs(QStringLiteral("AGcov"), QStringLiteral("NadirStation"));
+        QSettings& rs = nadir::settings();
         auto* row = new QWidget;
         Form recForm(row);
         recordFormat_ = new QComboBox;
@@ -322,10 +324,10 @@ QWidget* MainWindow::makeControlPanel() {
         recordLimit_->setCurrentIndex(li >= 0 ? li : 0);
         recForm.row(nadir::tr_("Stop after"), recordLimit_);
         connect(recordFormat_, &QComboBox::currentIndexChanged, this, [this] {
-            QSettings(QStringLiteral("AGcov"), QStringLiteral("NadirStation")).setValue(QStringLiteral("record/format"), recordFormat_->currentData().toString());
+            nadir::settings().setValue(QStringLiteral("record/format"), recordFormat_->currentData().toString());
         });
         connect(recordLimit_, &QComboBox::currentIndexChanged, this, [this] {
-            QSettings(QStringLiteral("AGcov"), QStringLiteral("NadirStation")).setValue(QStringLiteral("record/limitMin"), recordLimit_->currentData().toInt());
+            nadir::settings().setValue(QStringLiteral("record/limitMin"), recordLimit_->currentData().toInt());
         });
         lay->addWidget(row);
     }

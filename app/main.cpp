@@ -12,6 +12,8 @@
 #include <nadir/core/I18n.h>
 #include "mainwindow.h"
 #include <QApplication>
+#include <nadir/core/Settings.h>
+
 #include <QSettings>
 #include <nadir/core/PluginRegistry.h>
 #include <QFont>
@@ -21,6 +23,7 @@
 #include "loadingsplash.h"
 #include <QDir>
 #include <QTimer>
+#include <cstdio>
 #include <QPixmap>
 #include <algorithm>
 #include <QIcon>
@@ -53,6 +56,97 @@ QIcon applicationIcon() {
 }
 }  // namespace
 
+namespace {
+
+// Options are read before Qt exists, because two of them change what gets loaded and where settings
+// come from -- and both have to be decided before the first of either happens.
+struct CommandLine {
+    bool safeMode = false;
+    bool noPlugins = false;
+    bool listPlugins = false;
+    bool version = false;
+    bool help = false;
+};
+
+CommandLine parseCommandLine(int argc, char** argv) {
+    CommandLine options;
+    for (int i = 1; i < argc; ++i) {
+        const auto arg = QString::fromLocal8Bit(argv[i]);
+        if (arg == QLatin1String("--safe-mode")) options.safeMode = true;
+        else if (arg == QLatin1String("--no-plugins")) options.noPlugins = true;
+        else if (arg == QLatin1String("--list-plugins")) options.listPlugins = true;
+        else if (arg == QLatin1String("--version") || arg == QLatin1String("-V")) options.version = true;
+        else if (arg == QLatin1String("--help") || arg == QLatin1String("-h")) options.help = true;
+    }
+    // Safe mode is "start as if freshly installed": no plugins, and a configuration that is thrown away
+    // afterwards. The question it exists to answer is whether the plugins or the settings are the cause,
+    // so it has to exclude both and leave the operator's files untouched.
+    if (options.safeMode) options.noPlugins = true;
+    return options;
+}
+
+const char* const kUsage =
+    "NADIR Station -- meteorological satellite reception and processing\n"
+    "\n"
+    "Usage: NADIR_Station [options]\n"
+    "\n"
+    "  --list-plugins        list the plugins found -- ABI, hash, what they provide -- then exit\n"
+    "  --no-plugins          start without loading any plugin\n"
+    "  --safe-mode           --no-plugins plus a throwaway configuration; your settings are not read\n"
+    "  --version, -V         print the version and the toolchain this binary was built with\n"
+    "  --help, -h            this text\n"
+    "\n"
+    "With no option the application starts normally.\n";
+
+// The three answers a support thread asks for before anything else: what it loaded, from where, and
+// which settings file it is reading.
+int runInfoCommand(const CommandLine& options, int argc, char** argv) {
+    QCoreApplication app(argc, argv);
+    QCoreApplication::setApplicationName("NADIR_Station");
+    QCoreApplication::setOrganizationName("NADIR");
+    QCoreApplication::setApplicationVersion(QStringLiteral(NADIRSTATION_VERSION));
+
+    if (options.help) {
+        std::printf("%s", kUsage);
+        return 0;
+    }
+    if (options.version) {
+        std::printf("NADIR Station %s\nQt %s (built against %s)\n", NADIRSTATION_VERSION, qVersion(), QT_VERSION_STR);
+        return 0;
+    }
+
+    auto& registry = nadir::PluginRegistry::instance();
+    registry.scan();
+    const auto plugins = registry.loadedPlugins();
+    std::printf("%d plugin(s) from %s\n\n", static_cast<int>(plugins.size()),
+                qPrintable(QDir(QCoreApplication::applicationDirPath()).filePath(QStringLiteral("plugins"))));
+    for (const auto& plugin : plugins) {
+        std::printf("  %-30s abi %-2d %s  %s\n", qPrintable(plugin.fileName), plugin.abi,
+                    qPrintable(plugin.sha256.left(16)),
+                    plugin.verified ? "manifest ok" : "NO MANIFEST");
+        if (!plugin.capabilities.isEmpty())
+            std::printf("  %-30s touches: %s\n", "", qPrintable(plugin.capabilities.join(QStringLiteral(", "))));
+        // What a plugin provides is the long part, so it is wrapped rather than left to the terminal.
+        QString line;
+        for (const auto& item : plugin.provides) {
+            if (!line.isEmpty() && line.size() + item.size() > 92) {
+                std::printf("  %-30s %s\n", "", qPrintable(line));
+                line.clear();
+            }
+            if (!line.isEmpty()) line.append(QStringLiteral(", "));
+            line.append(item);
+        }
+        if (!line.isEmpty()) std::printf("  %-30s %s\n", "", qPrintable(line));
+    }
+    for (const auto& error : registry.loadErrors())
+        std::printf("not loaded: %s\n", qPrintable(error));
+    std::printf("\nsettings: %s%s\n", qPrintable(nadir::settingsLocation()),
+                nadir::safeMode() ? "  (safe mode: nothing here is loaded or saved)" : "");
+    return 0;
+}
+
+}  // namespace
+
 int main(int argc, char** argv) {
 #ifdef Q_OS_WIN
     // Before anything loads a library. The directory the process was started from is the one place an
@@ -62,6 +156,11 @@ int main(int argc, char** argv) {
     // PATH) belongs with packaging, once the Qt runtime is guaranteed to sit beside the executable.
     SetDllDirectoryW(L"");
 #endif
+
+    const auto options = parseCommandLine(argc, argv);
+    nadir::useSafeMode(options.safeMode);
+    if (options.help || options.version || options.listPlugins) return runInfoCommand(options, argc, argv);
+
     QApplication app(argc, argv);
     nadirstation::log::init();
     nadirstation::log::installCrashHandlers();
@@ -75,14 +174,19 @@ int main(int argc, char** argv) {
     // restart and switching it never needs a rebuild (docs/LANGUAGES.md).
     {
         const QDir langDir(QDir(QCoreApplication::applicationDirPath()).filePath(QStringLiteral("lang")));
-        const QSettings settings(QStringLiteral("AGcov"), QStringLiteral("NadirStation"));
+        const QSettings& settings = nadir::settings();
         nadir::I18n::instance().load(settings.value(QStringLiteral("ui/language"), QStringLiteral("en")).toString(),
                                      langDir.absolutePath());
     }
 
     // Inputs, pipelines and algorithms are plugins under <exe>/plugins. A missing one is reported,
-    // not fatal: the rest of the chain still runs.
-    {
+    // not fatal: the rest of the chain still runs. --no-plugins skips the scan entirely, which is the
+    // one-line answer to "is a plugin responsible for this?".
+    if (options.noPlugins) {
+        nadirstation::log::write(nadir::safeMode()
+                                     ? QStringLiteral("Safe mode: no plugins, configuration is a throwaway file")
+                                     : QStringLiteral("Plugins disabled by --no-plugins"));
+    } else {
         auto& registry = nadir::PluginRegistry::instance();
         registry.scan();
         nadirstation::log::write(QStringLiteral("Plugins: %1 receivers, %2 pipelines, %3 stages")

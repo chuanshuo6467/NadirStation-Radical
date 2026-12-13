@@ -16,6 +16,8 @@
 #include <QDoubleSpinBox>
 #include <QGridLayout>
 #include <QLineEdit>
+#include <nadir/core/Settings.h>
+
 #include <QSettings>
 #include <QComboBox>
 #include <QApplication>
@@ -580,7 +582,7 @@ GlobePage::GlobePage(QWidget* parent) : QWidget(parent) {
     qLon_->setDecimals(3);
     qLon_->setSuffix(QStringLiteral(" °E"));
     {
-        QSettings settings(QStringLiteral("AGcov"), QStringLiteral("NadirStation"));
+        QSettings& settings = nadir::settings();
         qLat_->setValue(settings.value(QStringLiteral("globe/queryLat"), 39.9).toDouble());
         qLon_->setValue(settings.value(QStringLiteral("globe/queryLon"), 116.4).toDouble());
     }
@@ -668,7 +670,7 @@ void GlobePage::setDataRoot(const QString& root) {
     dataRoot_ = root;
     // Like the ADD page: the folder starts at the output root, and a folder the operator chose stays.
     if (dirEdit_ && dirEdit_->text().trimmed().isEmpty()) {
-        QSettings settings(QStringLiteral("AGcov"), QStringLiteral("NadirStation"));
+        QSettings& settings = nadir::settings();
         const QString saved = settings.value(QStringLiteral("paths/globeFolder")).toString();
         dirEdit_->setText(QDir::toNativeSeparators(saved.isEmpty() ? root : saved));
     }
@@ -753,7 +755,7 @@ void GlobePage::refreshObservationsAsync() {
     busy_->start(nadir::tr_("Reading observations and the relief map…"));
     const QString root = folder();
     {
-        QSettings settings(QStringLiteral("AGcov"), QStringLiteral("NadirStation"));
+        QSettings& settings = nadir::settings();
         settings.setValue(QStringLiteral("paths/globeFolder"), root);
     }
     const bool haveCurrent = current_ >= 0 && current_ < static_cast<int>(images_.size());
@@ -795,7 +797,7 @@ void GlobePage::refreshObservations() {
     }
     const QString root = folder();
     {
-        QSettings settings(QStringLiteral("AGcov"), QStringLiteral("NadirStation"));
+        QSettings& settings = nadir::settings();
         settings.setValue(QStringLiteral("paths/globeFolder"), root);
     }
     scanFolder(root);
@@ -1025,7 +1027,7 @@ void GlobePage::queryPoint(double latDeg, double lonDeg) {
 void GlobePage::runQuery() {
     const double lat = qLat_->value(), lon = qLon_->value();
     {
-        QSettings settings(QStringLiteral("AGcov"), QStringLiteral("NadirStation"));
+        QSettings& settings = nadir::settings();
         settings.setValue(QStringLiteral("globe/queryLat"), lat);
         settings.setValue(QStringLiteral("globe/queryLon"), lon);
     }

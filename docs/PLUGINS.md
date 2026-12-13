@@ -202,8 +202,9 @@ target_link_libraries(sdr_airspy PRIVATE nadir_core)
 `nadir_add_plugin` handles the `Q_PLUGIN_METADATA`, the moc, the output directory and the sidecar.
 The last argument group is worth using: `CAPABILITIES devices network` states, in the file the host
 reads before loading anything, what the plugin touches. Copy the DLL **and its `.json`** into
-`<app>/plugins/`, restart: the entry is in the list. If it is not, the reason is on the About box under
-"Plugin errors", and an ABI or Qt mismatch names both numbers and says to rebuild.
+`<app>/plugins/`, restart: the entry is in the list. If it is not, `NADIR_Station --list-plugins`
+prints every library found with its ABI, hash and the reason it was refused -- a sidecar that
+disagrees, a file outside the plugin directory, or a library that is not a plugin at all.
 
 ## Adding a DSP stage
 

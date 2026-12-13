@@ -17,13 +17,15 @@
 #include <QHBoxLayout>
 #include <QLineEdit>
 #include <QPushButton>
+#include <nadir/core/Settings.h>
+
 #include <QSettings>
 #include <QSpinBox>
 
 using namespace nadir::sdk;
 
 namespace {
-QSettings storedSettings() { return QSettings(QStringLiteral("AGcov"), QStringLiteral("NadirStation")); }
+QSettings& storedSettings() { return nadir::settings(); }
 
 // Where these settings lived before the panel was built from plugin declarations. Read once, so an
 // upgrade keeps the gain stages and the server address the operator had set; the new key is written

@@ -36,6 +36,8 @@
 #include <QPointer>
 #include <QProgressBar>
 #include <QPushButton>
+#include <nadir/core/Settings.h>
+
 #include <QSettings>
 #include <QSignalBlocker>
 #include <QSpinBox>
@@ -60,7 +62,7 @@ constexpr double kPi = 3.14159265358979323846;
 constexpr int kMaxLive = 200;      // satellites drawn live at most
 constexpr int kMaxRows = 3000;     // pass table rows at most
 
-QSettings appSettings() { return QSettings(QStringLiteral("AGcov"), QStringLiteral("NadirStation")); }
+QSettings& appSettings() { return nadir::settings(); }
 
 double nowUnix() { return double(QDateTime::currentMSecsSinceEpoch()) / 1000.0; }
 
@@ -393,7 +395,7 @@ struct PassPage::Job {
 };
 
 PassPage::PassPage(QWidget* parent) : QWidget(parent) {
-    QSettings s = appSettings();
+    QSettings& s = appSettings();
     station_.latDeg = s.value(QStringLiteral("station/latDeg"), 0.0).toDouble();
     station_.lonDeg = s.value(QStringLiteral("station/lonDeg"), 0.0).toDouble();
     station_.altM = s.value(QStringLiteral("station/altM"), 0.0).toDouble();
@@ -864,7 +866,7 @@ void PassPage::setAllVisibleChecked(bool on) {
 void PassPage::saveSelection() const {
     QStringList ids;
     for (int n : checked_) ids << QString::number(n);
-    QSettings s = appSettings();
+    QSettings& s = appSettings();
     s.setValue(QStringLiteral("passes/selected"), ids);
     s.setValue(QStringLiteral("passes/followed"), followedNorad_);
 }

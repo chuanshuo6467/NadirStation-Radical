@@ -25,6 +25,8 @@
 #include <QMenu>
 #include <QMenuBar>
 #include <QMessageBox>
+#include <nadir/core/Settings.h>
+
 #include <QSettings>
 #include <QStatusBar>
 #include <QStorageInfo>
@@ -361,13 +363,13 @@ void MainWindow::makeMenus() {
     {
         QAction* alert = rx->addAction(nadir::tr_("Alert when the link drops"));
         alert->setCheckable(true);
-        QSettings st(QStringLiteral("AGcov"), QStringLiteral("NadirStation"));
+        QSettings& st = nadir::settings();
         alertOnLoss_ = st.value(QStringLiteral("ui2/alertOnLoss"), false).toBool();
         alert->setChecked(alertOnLoss_);
         alert->setToolTip(nadir::tr_("Flash the taskbar entry and beep when a locked link loses sync"));
         connect(alert, &QAction::toggled, this, [this](bool on) {
             alertOnLoss_ = on;
-            QSettings(QStringLiteral("AGcov"), QStringLiteral("NadirStation")).setValue(QStringLiteral("ui2/alertOnLoss"), on);
+            nadir::settings().setValue(QStringLiteral("ui2/alertOnLoss"), on);
         });
     }
     rx->addSeparator();
@@ -476,7 +478,7 @@ void MainWindow::showAbout() {
 }
 
 void MainWindow::restoreUiState() {
-    QSettings s(QStringLiteral("AGcov"), QStringLiteral("NadirStation"));
+    QSettings& s = nadir::settings();
     s.beginGroup(QStringLiteral("ui2"));
     const QByteArray geometry = s.value(QStringLiteral("geometry")).toByteArray();
     if (!geometry.isEmpty()) restoreGeometry(geometry);
@@ -510,7 +512,7 @@ void MainWindow::restoreUiState() {
 }
 
 void MainWindow::closeEvent(QCloseEvent* event) {
-    QSettings s(QStringLiteral("AGcov"), QStringLiteral("NadirStation"));
+    QSettings& s = nadir::settings();
     s.beginGroup(QStringLiteral("ui2"));
     s.setValue(QStringLiteral("geometry"), saveGeometry());
     if (inputSource_) {
