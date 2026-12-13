@@ -9,6 +9,7 @@
 #include "ReceiverAdapter.h"
 
 #include <nadir/sdk/IReceiver.h>
+#include <nadir/sdk/Log.h>
 
 #include <QFileInfo>
 #include <QObject>

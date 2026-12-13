@@ -17,6 +17,8 @@
 
 namespace nadirstation {
 
+namespace sdk = nadir::sdk;
+
 class PluginRegistry {
 public:
     // The receiver and the plugin that created it, which is the only thing that may destroy it.

@@ -8,7 +8,9 @@ set(NADIR_SDR_PLUGIN_DIR "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/plugins")
 
 function(nadir_add_sdr_plugin target)
     cmake_parse_arguments(PARSE "" "" "DRIVERS" ${ARGN})
-    add_library(${target} MODULE ${target}.cpp ${PARSE_DRIVERS})
+    # The spectrum the drivers report is computed by dsp.cpp, which every target that owns a driver
+    # compiles. A plugin owns one, so it carries its copy.
+    add_library(${target} MODULE ${target}.cpp ${PARSE_DRIVERS} "${PROJECT_SOURCE_DIR}/src/dsp.cpp")
     target_link_libraries(${target} PRIVATE nadir_sdk Qt6::Core Qt6::Gui)
     target_include_directories(${target} PRIVATE
         "${PROJECT_SOURCE_DIR}/src"

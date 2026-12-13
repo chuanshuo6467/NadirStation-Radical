@@ -35,6 +35,9 @@ qt_standard_project_setup()
 
 # The plugin contract: headers only. A plugin links this and Qt, never the application, which is
 # what lets a driver be shipped as a DLL on its own.
+# The drivers and tools compile against the SDK headers, so they are on the include path for
+# the whole build rather than per target; the plugins get them from nadir_sdk.
+include_directories("${PROJECT_SOURCE_DIR}/sdk/include")
 add_library(nadir_sdk INTERFACE)
 target_include_directories(nadir_sdk INTERFACE "${PROJECT_SOURCE_DIR}/sdk/include")
 target_link_libraries(nadir_sdk INTERFACE Qt6::Core)
@@ -80,6 +83,19 @@ set(SOURCES
     src/imageproducts.cpp
     src/mcircolour.cpp
     src/lritadd.cpp
+    # The drivers are compiled into their plugins as well. Until the window is switched over to the
+    # registry, it still builds its own copy of each -- the two are the same source file.
+    src/plutoreceiver.cpp
+    src/rtlsdrreceiver.cpp
+    src/hackrfreceiver.cpp
+    src/satdumpreceiver.cpp
+    src/uhdreceiver.cpp
+    src/wavreceiver.cpp
+    # The host side of the input plugins: the registry, the bridge the page talks to, and the rows
+    # the selected device declares. Compiled in now; the window is switched over in the next commit.
+    src/pluginregistry.cpp
+    src/receiverbridge.cpp
+    src/receiveroptions.cpp
     src/des.cpp
     src/des.h
     src/gk2aproducts.cpp
@@ -141,6 +157,8 @@ set(HEADERS
 )
 
 add_executable(NadirStation ${SOURCES} ${HEADERS})
+# The window speaks to its inputs through the plugin contract, so it needs the SDK headers too.
+target_link_libraries(NadirStation PRIVATE nadir_sdk)
 
 # Pass prediction on the command line (no Qt): the same code as the Passes page, for checking
 # against Orbitron.  NadirStation_PassPredict <tle file> <lat> <lon> [alt_m] [days] [min_peak_deg]
