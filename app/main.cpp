@@ -23,7 +23,15 @@
 #include "loadingsplash.h"
 #include <QDir>
 #include <QTimer>
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <complex>
 #include <cstdio>
+#include <cstring>
+#include <vector>
+
+#include <nadir/simd/Kernels.h>
 #include <QPixmap>
 #include <algorithm>
 #include <QIcon>
@@ -66,6 +74,7 @@ struct CommandLine {
     bool listPlugins = false;
     bool version = false;
     bool help = false;
+    bool bench = false;
 };
 
 CommandLine parseCommandLine(int argc, char** argv) {
@@ -75,6 +84,7 @@ CommandLine parseCommandLine(int argc, char** argv) {
         if (arg == QLatin1String("--safe-mode")) options.safeMode = true;
         else if (arg == QLatin1String("--no-plugins")) options.noPlugins = true;
         else if (arg == QLatin1String("--list-plugins")) options.listPlugins = true;
+        else if (arg == QLatin1String("--bench")) options.bench = true;
         else if (arg == QLatin1String("--version") || arg == QLatin1String("-V")) options.version = true;
         else if (arg == QLatin1String("--help") || arg == QLatin1String("-h")) options.help = true;
     }
@@ -91,6 +101,7 @@ const char* const kUsage =
     "Usage: NADIR_Station [options]\n"
     "\n"
     "  --list-plugins        list the plugins found -- ABI, hash, what they provide -- then exit\n"
+    "  --bench               measure the DSP kernels at each SIMD level this CPU has, then exit\n"
     "  --no-plugins          start without loading any plugin\n"
     "  --safe-mode           --no-plugins plus a throwaway configuration; your settings are not read\n"
     "  --version, -V         print the version and the toolchain this binary was built with\n"
@@ -98,10 +109,104 @@ const char* const kUsage =
     "\n"
     "With no option the application starts normally.\n";
 
+// What the acceleration buys on this machine, measured rather than asserted: the same kernel at every
+// level this CPU has, the error against the scalar definition, and the mixer for scale. A level the CPU
+// does not have is reported as absent rather than silently skipped, because the absence is the answer
+// to "why is it slow on my laptop".
+int runBench() {
+    using clock = std::chrono::steady_clock;
+    constexpr std::size_t kTaps = 161;
+    constexpr std::size_t kBlock = 65536;
+
+    std::vector<std::complex<float>> x(kBlock), out(kBlock), reference(kBlock);
+    std::vector<float> taps(kTaps);
+    std::vector<std::complex<float>> state(kTaps - 1, std::complex<float>{0.0f, 0.0f});
+
+    // A signal with structure and a raised-cosine-ish tap set: numbers like the real thing, not a flat
+    // array the branch predictor can learn.
+    for (std::size_t i = 0; i < kBlock; ++i) {
+        const auto phase = 0.017f * static_cast<float>(i);
+        x[i] = {std::cos(phase) + 0.1f * std::sin(0.31f * phase),
+                std::sin(phase) - 0.1f * std::cos(0.07f * phase)};
+    }
+    const auto middle = 0.5 * static_cast<double>(kTaps - 1);
+    for (std::size_t k = 0; k < kTaps; ++k) {
+        const auto t = (static_cast<double>(k) - middle) / middle;
+        taps[k] = static_cast<float>(std::sin(3.14159265358979 * t) / (3.14159265358979 * t + 1e-12));
+    }
+
+    nadir::simd::selectByName("scalar");
+    std::fill(state.begin(), state.end(), std::complex<float>{0.0f, 0.0f});
+    nadir::simd::firComplex(x.data(), kBlock, taps.data(), kTaps, reference.data(), state.data());
+
+    struct Row {
+        const char* name;
+        bool measured;
+        double ns;
+        double speedup;
+        double error;
+    };
+    std::vector<Row> rows;
+    double scalarNs = 0.0;
+
+    for (const char* name : {"scalar", "sse2", "avx2", "avx512"}) {
+        const auto level = nadir::simd::selectByName(name);
+        if (std::strcmp(nadir::simd::levelName(level), name) != 0) {
+            rows.push_back({name, false, 0.0, 0.0, 0.0});
+            continue;
+        }
+        std::fill(state.begin(), state.end(), std::complex<float>{0.0f, 0.0f});
+        nadir::simd::firComplex(x.data(), kBlock, taps.data(), kTaps, out.data(), state.data());
+        double error = 0.0;
+        for (std::size_t i = 0; i < kBlock; ++i)
+            error = std::max<double>(error, std::abs(out[i] - reference[i]));
+
+        const auto start = clock::now();
+        std::size_t blocks = 0;
+        while (std::chrono::duration<double>(clock::now() - start).count() < 0.20) {
+            nadir::simd::firComplex(x.data(), kBlock, taps.data(), kTaps, out.data(), state.data());
+            ++blocks;
+        }
+        const auto seconds = std::chrono::duration<double>(clock::now() - start).count();
+        const auto ns = seconds * 1e9 / static_cast<double>(blocks * kBlock);
+        if (std::strcmp(name, "scalar") == 0) scalarNs = ns;
+        rows.push_back({name, true, ns, scalarNs > 0.0 ? scalarNs / ns : 0.0, error});
+    }
+
+    std::printf("complex FIR, %zu taps, %zu-sample blocks, 20 ms per measurement\n\n", kTaps, kBlock);
+    std::printf("  %-8s %12s %11s %13s\n", "level", "ns/sample", "vs scalar", "max error");
+    for (const auto& row : rows) {
+        if (!row.measured) {
+            std::printf("  %-8s %12s\n", row.name, "not on this CPU");
+            continue;
+        }
+        std::printf("  %-8s %12.3f %10.2fx %13.2e\n", row.name, row.ns, row.speedup, row.error);
+    }
+
+    // The mixer stays scalar for now; measuring it here keeps the claim honest about which parts of the
+    // chain the levels actually cover.
+    {
+        std::vector<std::complex<float>> shifted(kBlock);
+        float phase = 0.0f;
+        const auto start = clock::now();
+        std::size_t blocks = 0;
+        while (std::chrono::duration<double>(clock::now() - start).count() < 0.10) {
+            nadir::simd::mixer(x.data(), kBlock, shifted.data(), 0.0013f, phase);
+            ++blocks;
+        }
+        const auto seconds = std::chrono::duration<double>(clock::now() - start).count();
+        std::printf("\n  mixer   %12.3f %10s %13s\n",
+                    seconds * 1e9 / static_cast<double>(blocks * kBlock), "-", "scalar only, for now");
+    }
+
+    std::printf("\nlevel override: NADIR_SIMD=scalar|sse2|avx2|avx512, or perf/simd in the settings\n");
+    std::printf("backend: cpu in this slice -- vulkan needs the buffer resident first, which is the next one\n");
+    return 0;
+}
+
 // The three answers a support thread asks for before anything else: what it loaded, from where, and
 // which settings file it is reading.
-int runInfoCommand(const CommandLine& options, int argc, char** argv) {
-    QCoreApplication app(argc, argv);
+int runInfoCommand(const CommandLine& options, int argc, char** argv) {    QCoreApplication app(argc, argv);
     QCoreApplication::setApplicationName("NADIR_Station");
     QCoreApplication::setOrganizationName("NADIR");
     QCoreApplication::setApplicationVersion(QStringLiteral(NADIRSTATION_VERSION));
@@ -159,6 +264,7 @@ int main(int argc, char** argv) {
 
     const auto options = parseCommandLine(argc, argv);
     nadir::useSafeMode(options.safeMode);
+    if (options.bench) return runBench();
     if (options.help || options.version || options.listPlugins) return runInfoCommand(options, argc, argv);
 
     QApplication app(argc, argv);

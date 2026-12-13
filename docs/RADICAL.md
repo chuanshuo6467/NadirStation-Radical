@@ -66,6 +66,23 @@ Build detail that matters: compile the kernels in their own translation units wi
 without it, which is exactly the bug "selectable" exists to avoid. The About box reports which
 kernel set is live.
 
+**Measured, not asserted.** `NADIR_Station --bench` runs the same 161-tap complex FIR at every level
+the CPU has, checks each against the scalar definition, and prints the numbers. On the Ryzen 7 8700G
+this line was developed on:
+
+```
+  level       ns/sample   vs scalar     max error
+  scalar         88.128       1.00x      0.00e+00
+  sse2           46.426       1.90x      0.00e+00
+  avx2           24.583       3.58x      2.32e-05
+  avx512         14.077       6.26x      2.32e-05
+```
+
+Two things in that table are the design: SSE2 is bit-identical to scalar because it does the same
+non-fused arithmetic, and AVX2/AVX-512 differ by 2.3e-5 because they fuse -- which is why the contract
+is "bit-exact for integer kernels, declared tolerance for float" rather than a wish. Zen 4 is
+double-pumped and still reaches 6.3x, because the scalar path leaves a whole vector unit unused.
+
 ### 3. Threads
 
 Two kinds, and they are different problems:

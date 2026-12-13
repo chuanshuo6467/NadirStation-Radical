@@ -242,6 +242,13 @@ add_dependencies(NadirStation nadir_lang nadir_pipelines)
 add_executable(NadirStation_PassPredict tools/pass_predict.cpp app/support/passpredict.cpp app/support/passpredict.h)
 target_include_directories(NadirStation_PassPredict PRIVATE ${NADIR_APP_INCLUDE_DIRS})
 target_link_libraries(NadirStation_PassPredict PRIVATE nadirstation_sgp4)
+
+# The chain, drawn: a pipeline document as boxes and wires, with the missing stages grey and the
+# mismatched kinds red. Links the registry (for what each stage declares) and Widgets (for the canvas);
+# it reads a chain and writes a layout sidecar, and never the document itself.
+add_executable(NadirStation_ChainGraph tools/chain_graph.cpp)
+target_link_libraries(NadirStation_ChainGraph PRIVATE nadir_core Qt6::Widgets)
+add_dependencies(NadirStation_ChainGraph dsp_stages nadir_pipelines)
 # Application icon (resources/icon/nadirstation.ico) as the executable's IDI_ICON1 resource.
 if(WIN32)
     enable_language(RC)

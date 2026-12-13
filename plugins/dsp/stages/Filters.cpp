@@ -7,6 +7,8 @@
 // Manchester -- and the integrate-and-dump decimates because a rectangular symbol has no shape to
 // preserve beyond its own interval.
 
+#include <nadir/simd/Kernels.h>
+
 #include "StageCommon.h"
 #include "StageRegistry.h"
 
@@ -33,7 +35,8 @@ public:
                                 ? std::max(1, int(std::lround(sampleRate / symbolRate)))
                                 : 4;
         taps_ = makeTaps(alpha_, span_, sps);
-        history_.assign(taps_.size(), Complex{});
+        // taps-1 samples of history, which is what the kernel carries across a block boundary.
+        history_.assign(taps_.size() > 1 ? taps_.size() - 1 : 0, Complex{});
         return !taps_.empty();
     }
 
@@ -43,14 +46,10 @@ public:
         if (in.kind != Buffer::Kind::Iq) return false;
         out.kind = Buffer::Kind::Iq;
         out.iq.resize(in.iq.size());
-        const std::size_t n = taps_.size();
-        for (std::size_t i = 0; i < in.iq.size(); ++i) {
-            std::move(history_.begin() + 1, history_.end(), history_.begin());
-            history_.back() = in.iq[i];
-            Complex acc{};
-            for (std::size_t k = 0; k < n; ++k) acc += history_[n - 1 - k] * taps_[k];
-            out.iq[i] = acc;
-        }
+        // The kernel, not a loop here: SSE2, AVX2 or AVX-512 depending on the machine, and the history
+        // it carries is what makes the result independent of the block size.
+        nadir::simd::firComplex(in.iq.data(), in.iq.size(), taps_.data(), taps_.size(),
+                                out.iq.data(), history_.empty() ? nullptr : history_.data());
         return true;
     }
 

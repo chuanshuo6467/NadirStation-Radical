@@ -6,10 +6,34 @@
 
 add_library(nadir_dsp SHARED
     "${PROJECT_SOURCE_DIR}/dsp/Dsp.cpp"
+    "${PROJECT_SOURCE_DIR}/dsp/simd/Dispatch.cpp"
+    "${PROJECT_SOURCE_DIR}/dsp/simd/Scalar.cpp"
+    "${PROJECT_SOURCE_DIR}/dsp/simd/Sse2.cpp"
+    "${PROJECT_SOURCE_DIR}/dsp/simd/Avx2.cpp"
+    "${PROJECT_SOURCE_DIR}/dsp/simd/Avx512.cpp"
+    "${PROJECT_SOURCE_DIR}/dsp/simd/KernelImpl.h"
     "${PROJECT_SOURCE_DIR}/sdk/include/nadir/dsp/Dsp.h"
-    "${PROJECT_SOURCE_DIR}/sdk/include/nadir/dsp/SpectrumTap.h")
+    "${PROJECT_SOURCE_DIR}/sdk/include/nadir/dsp/SpectrumTap.h"
+    "${PROJECT_SOURCE_DIR}/sdk/include/nadir/simd/Kernels.h")
 target_link_libraries(nadir_dsp PUBLIC nadir_sdk)
 set_target_properties(nadir_dsp PROPERTIES OUTPUT_NAME nadir_dsp)
+
+# Per file, never per target. A library compiled with -mavx2 everywhere refuses to start on a machine
+# without it, which is the exact bug "selectable" exists to avoid; here each level lives in its own
+# translation unit and the dispatcher decides at run time.
+if(MSVC)
+    set_source_files_properties("${PROJECT_SOURCE_DIR}/dsp/simd/Avx2.cpp"
+        PROPERTIES COMPILE_OPTIONS "/arch:AVX2")
+    set_source_files_properties("${PROJECT_SOURCE_DIR}/dsp/simd/Avx512.cpp"
+        PROPERTIES COMPILE_OPTIONS "/arch:AVX512")
+else()
+    set_source_files_properties("${PROJECT_SOURCE_DIR}/dsp/simd/Sse2.cpp"
+        PROPERTIES COMPILE_OPTIONS "-msse2")
+    set_source_files_properties("${PROJECT_SOURCE_DIR}/dsp/simd/Avx2.cpp"
+        PROPERTIES COMPILE_OPTIONS "-mavx2;-mfma")
+    set_source_files_properties("${PROJECT_SOURCE_DIR}/dsp/simd/Avx512.cpp"
+        PROPERTIES COMPILE_OPTIONS "-mavx512f;-mavx512bw")
+endif()
 
 add_library(nadir_core SHARED
     src/I18n.cpp

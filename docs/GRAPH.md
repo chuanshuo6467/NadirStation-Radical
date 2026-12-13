@@ -3,6 +3,12 @@
 Normative for the graph runner and for the editor. Read with [`REQUIREMENTS.md`](REQUIREMENTS.md)
 (the why) and [`PLUGINS.md`](PLUGINS.md) (what a stage declares).
 
+**The first slice is built**: `tools/chain_graph.cpp` opens a pipeline document and draws it -- boxes
+with the kinds each stage declares, wires between them, a dashed red wire where the kinds do not meet,
+a grey box where a plugin is missing -- and writes the positions to a `<document>.layout.json` sidecar
+so dragging a box cannot change what the runner reads. It runs headless too (`--png`), which is how the
+drawing is tested. What it does not do yet is edit the chain or run it; both wait for the runner below.
+
 A linear chain is a graph with one path, so nothing here replaces the JSON documents that already
 work -- it generalises them, and an old document loads under the conversion rule in "Documents".
 
