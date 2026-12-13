@@ -573,6 +573,7 @@ a wish list.
 | **No geometry or units in a product** | a PNG carries pixels and a filename; no line time, no lat/lon, no radiance | outputs + instrument schema |
 | **DLL search order is only partly hardened** | the working directory is out of the search order now; `PATH` is still in, because a development build finds Qt there | `SetDefaultDllDirectories` with the packaging work, when the Qt runtime is guaranteed beside the executable |
 | **No published index and no first-run list** | every loaded library has a SHA-256 in the log, but there is nothing to compare it against and no dialog the first time a machine loads plugins | `plugins/index.json` + one dialog |
+| **The release staging copies no plugins at all** | `installer/stage-release.ps1` collects the executable, the Qt runtime and the resources, and not `plugins/` -- an installer built from this line would ship an application with no inputs, no chains and no stages, and it would look like a broken build rather than a missing copy | staging script: `plugins/*.dll` **and their `.json`** |
 
 The three that unblock the most are also the cheapest: **a sample index on the block, a buffer with
 an alignment and a capacity, and a timer on `metrics()`**. They are a header field, an allocator and
