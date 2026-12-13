@@ -7,6 +7,10 @@ them is choosable at run time.
 The fork is `chuanshuo6467/NadirStation-Radical`, still in the upstream's fork network, so the
 upstream can be pulled in whenever we want its fixes.
 
+What this line must satisfy is in [`REQUIREMENTS.md`](REQUIREMENTS.md), written from five real
+downlinks rather than from taste. This file says how the missing parts get built; that one says what
+"done" means, including the acceptance list for acceleration.
+
 ## What already exists here
 
 - **Inputs** are plugins (`plugins/sdr`, six entries).
@@ -39,7 +43,7 @@ Per-sample kernels (mixer/NCO, FIR, resampler, correlator, DC block) get four im
 same function: `scalar`, `sse2`, `avx2`, `avx512`. One dispatch table picks at start:
 
 ```
-perf/simd = auto | none | sse2 | avx2 | avx512      (auto = CPUID, highest the binary has)
+perf/simd = auto | none | sse2 | avx2 | avx512      (auto stops at avx2, see REQUIREMENTS.md)
 NADIR_SIMD=scalar                                    (environment override, for bisecting)
 ```
 
@@ -52,12 +56,14 @@ kernel set is live.
 
 Two kinds, and they are different problems:
 
-- **Chain threads**: one reception already has a capture thread and a decoder thread. What is missing
-  is a block-sized job pool so a chain of independent stages (filter, resample, decimate) runs across
-  cores. `--threads N`, default `min(4, cores-1)`.
-- **Per-stage parallelism** only where the stage is block-independent. A feedback loop (Gardner,
-  Costas) cannot be split across samples without changing its answer, so it stays serial and says so
-  in its declaration.
+- **Between stages**: stage 3 on block *k* while stage 2 works on block *k+1*. Every stage stays
+  serial internally and still sees its blocks in order, so this is legal even for Gardner and Costas
+  -- and at 300 MS/s it is where most of the gain is. It needs a bounded queue and a ring of buffers
+  per stage; today's runner holds exactly two buffers and swaps them, which caps it at one stage at
+  a time. `--threads N`, default `min(4, cores-1)`.
+- **Inside a stage, over one block**: only where the stage is block-independent and says so in its
+  declaration. A feedback loop tiled across samples produces a different answer, so it stays serial
+  and the runner does not guess.
 
 ### 4. GPU
 
@@ -66,12 +72,18 @@ Vulkan compute first, OpenCL second, and neither of them in the exe:
 ```
 IDspBackend          prepare(plan) → run(block) → finish()
 backends/cpu         the current code, one thread or the pool
-backends/vulkan      compute shaders for FFT, FIR, correlation, mixing
+backends/vulkan      per-stage compute shaders, resident buffers, one copy per segment
 ```
 
-A stage declares `DataKinds in, out` and `BackendHint` (Any / CpuOnly / PrefersGpu); the runner picks
-the best installed backend for that hint and falls back to CPU when the shader is missing. Chains do
-not change: a `.json` chain is backend-agnostic by construction.
+A stage declares `DataKinds in, out`, `BackendHint` (Any / CpuOnly / PrefersGpu) and carries its own
+SPIR-V when it can run on the GPU; the backend allocates, dispatches and synchronises, and knows no
+DSP. The runner partitions a chain into GPU and CPU segments **at load time** and copies only at the
+boundary -- for FY-3E's DPT that is one copy, after soft symbols. A `Buffer` that is a device handle
+plus a view is what makes "stage chain on the GPU" possible at all; copying per stage erases the
+reason for the card.
+
+A per-stage copy also has to be visible: the runner reports bytes moved and the segment split in the
+metrics, so a chain that is quietly running slow says so.
 
 Vulkan over OpenCL for three practical reasons: it is on every driver already shipped by the three
 GPU vendors (OpenCL is being dropped on some), one code base runs on AMD/NVIDIA/Intel, and a compute
@@ -80,15 +92,24 @@ VRAM. The cost is verbose setup, which is paid once in `backends/vulkan`.
 
 ### 5. Order of work
 
+0. **The ground floor, first, because nothing above can be judged without it**: a sample index on the
+   block, a `Buffer` with an alignment and a capacity (pool, no allocation in steady state), a timer
+   in `metrics()`, cancellation between blocks, and a headless command that runs a recording through a
+   chain and writes a manifest. Plus golden recordings, so "it still works" is a test rather than a
+   memory.
 1. Bring 2.2.1's two commits in: USRP B210 as the seventh input plugin, offline CADU as
    `bits.pack` + `frames.cadu` + `crc.verify` on a chain instead of a 499-line page.
-2. `IUiPlugin` + the schema, and move the four drawing views behind it.
-3. SIMD dispatch, one kernel family at a time (start with FIR and the mixer; they are the hot ones).
-4. Job pool for block-independent stages.
-5. Vulkan backend for FFT and FIR, measured against the CPU path on the same chain.
+2. SIMD dispatch, one kernel family at a time (FIR and the mixer first, they are the hot ones;
+   Viterbi after, because at 300 Mbit/s it stops being a rounding question).
+3. Threads: the buffer ring and per-stage queues so stages pipeline over consecutive blocks, then
+   tiles for the stages that declare themselves block-independent.
+4. Vulkan backend for the front-end segment, measured against the CPU path on the same recording and
+   on the same card.
+5. `IUiPlugin` + the schema, and move the four drawing views behind it.
 
 Each step ships behind a setting that defaults to today's behaviour until it is measured, then the
-default flips. Nothing merges on "it compiles".
+default flips. Nothing merges on "it compiles", and nothing is called faster until a recording says
+so.
 
 ## Rules this line keeps
 
