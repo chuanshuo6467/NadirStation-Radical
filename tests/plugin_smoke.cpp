@@ -71,12 +71,18 @@ int main(int argc, char** argv) {
         check(stage->configure(QJsonObject{}), QStringLiteral("configure stage %1").arg(info.id));
         (void)stage->metrics();
         stage->reset();
-        // A stage must refuse the wrong kind of input rather than behaving unpredictably.
-        nadir::sdk::Buffer wrong;
-        wrong.kind = info.accepts == nadir::sdk::Buffer::Kind::Iq ? nadir::sdk::Buffer::Kind::Bits
-                                                                  : nadir::sdk::Buffer::Kind::Iq;
-        nadir::sdk::Buffer out;
-        if (!info.sink) check(!stage->process(wrong, out), QStringLiteral("stage %1 rejects the wrong kind").arg(info.id));
+        // A stage must refuse the wrong kind of input rather than behaving unpredictably -- unless
+        // it declares that it accepts any kind, which is what a join does: its contract is that
+        // whatever arrives goes on unchanged.
+        if (info.accepts != nadir::sdk::Buffer::Kind::None) {
+            nadir::sdk::Buffer wrong;
+            wrong.kind = info.accepts == nadir::sdk::Buffer::Kind::Iq ? nadir::sdk::Buffer::Kind::Bits
+                                                                      : nadir::sdk::Buffer::Kind::Iq;
+            nadir::sdk::Buffer out;
+            if (!info.sink)
+                check(!stage->process(wrong, out),
+                      QStringLiteral("stage %1 rejects the wrong kind").arg(info.id));
+        }
     }
 
     // Pipelines are optional in a build that has not ported one yet; when present, the same rules

@@ -4,33 +4,27 @@
 // A receive chain described as data.
 //
 // When a downlink is a plain sequence of well-known stages -- filter, carrier loop, timing, decoder
-// -- there is no reason for it to be code: the chain is a JSON file naming the stages in order. A
-// downlink that needs its own bookkeeping (frame sync with a scrambler, product assembly, a rescue
-// path) stays a plugin, because pretending that is "just wiring" would produce a worse version of
-// the same code.
+// -- there is no reason for it to be code: the chain is a JSON file naming the stages. A downlink
+// that needs its own bookkeeping (frame sync with a scrambler, product assembly, a rescue path) stays
+// a plugin, because pretending that is "just wiring" would produce a worse version of the same code.
 //
-// The file:
+// Two forms, one runner:
 //
-//   {
-//     "id": "lrit-bpsk",
-//     "name": "LRIT BPSK chain",
-//     "note": "BPSK 128 kbaud, rate-1/2 K=7",
-//     "match": { "satellite": "GK-2A", "symbolRate": 128000 },
-//     "stages": [
-//       { "id": "fir.rrc",     "params": { "alpha": 0.5, "span": 8 } },
-//       { "id": "agc.power",   "params": {} },
-//       { "id": "timing.gardner", "params": { "samplesPerSymbol": 4 } },
-//       { "id": "costas.bpsk", "params": { "loopBandwidth": 0.01 } },
-//       { "id": "fec.viterbi.r12", "params": {} }
-//     ]
-//   }
+//   { "id": "lrit-bpsk", "stages": [ { "id": "fir.rrc" }, { "id": "agc.power" } ] }
 //
-// Every stage states what it accepts and what it produces; the chain is checked against the
-// registry before the first block, so a mis-wired file says which stage does not fit instead of
-// failing silently somewhere in the middle.
+//   { "id": "fy3e-dpt", "nodes": [ { "id": "filter", "stage": "fir.rrc" }, ... ],
+//     "wires": [ { "from": "filter", "to": "agc" } ] }
+//
+// The list form is read as the graph it implies -- a path through the same nodes -- so there is one
+// executor and no second definition of what order means. See docs/GRAPH.md for the execution
+// contract: every node is called exactly once per block index, after its inputs, never ahead.
+//
+// Every stage states what it accepts and what it produces; the chain is checked against the registry
+// before the first block, so a mis-wired file says which node does not fit instead of failing
+// silently somewhere in the middle.
 
 #include <nadir/core/Export.h>
-
+#include <nadir/core/Graph.h>
 #include <nadir/core/PluginRegistry.h>
 #include <nadir/sdk/IPipeline.h>
 
@@ -39,8 +33,8 @@
 #include <QString>
 #include <QStringList>
 #include <QVector>
-#include <vector>
 #include <optional>
+#include <vector>
 
 namespace nadir {
 
@@ -56,6 +50,10 @@ struct NADIR_CORE_API JsonPipelineSpec {
     QString path;              // where it was read from, for the log
     QString matchSatellite;    // empty: any spacecraft
     double matchSymbolRate = 0.0;   // 0: any rate
+
+    // The document. `stages` is its linear projection, kept because a caller that only wants the
+    // list (a report, a comparison) should not have to walk wires to get it back.
+    GraphDocument graph;
     QVector<StageSpec> stages;
 
     // nullptr-safe parse: returns nothing and fills `error` on a malformed file.
@@ -85,17 +83,36 @@ public:
     void flush() override;
     QJsonObject describe() const override;
 
+    // The node order the executor uses, for a test or a report. Empty until configure().
+    QStringList executionOrder() const;
+
 private:
-    // Builds the stages and checks the chain; reports every problem through the host. Called once,
-    // at configure().
-    void buildStages();
+    // One node, its instance, and what it produced on the last block.
+    struct Node {
+        GraphNode spec;
+        nadir::PluginRegistry::StageHandle stage;
+        nadir::sdk::Buffer out;
+        qint64 nanoseconds = 0;
+        quint64 calls = 0;
+        quint64 hash = 0;      // FNV-1a of the last output, so two runs can be compared
+        quint64 produced = 0;  // elements in the last output
+    };
+
+    // Builds the nodes, checks the wiring (kinds, ports, missing stages) and computes the order.
+    // Every problem is reported through the host and leaves the pipeline unbuilt.
+    void buildGraph();
+    // Fills `sequence` with node indices in execution order; fills `error` with the nodes that
+    // could not be ordered when the wiring loops.
+    bool topologicalOrder(QVector<int>* sequence, QString* error) const;
+    int indexOf(const QString& nodeId) const;
 
     JsonPipelineSpec spec_;
     nadir::sdk::IHost* host_ = nullptr;
     nadir::sdk::SessionConfig config_;
-    std::vector<nadir::PluginRegistry::StageHandle> stages_;
-    nadir::sdk::Buffer first_;
-    nadir::sdk::Buffer second_;
+    std::vector<Node> nodes_;
+    QVector<int> order_;             // indices into nodes_, in execution order
+    nadir::sdk::Buffer source_;      // what the source node reads: the incoming block
+    nadir::sdk::Buffer merged_;      // scratch for a node with more than one input
     bool built_ = false;
     bool started_ = false;
     quint64 blocks_ = 0;

@@ -30,5 +30,7 @@ void addMapping(std::vector<Entry>& entries);
 void addFec(std::vector<Entry>& entries);
 void addFraming(std::vector<Entry>& entries);
 void addDemodulators(std::vector<Entry>& entries);
+// The nodes that exist for the shape of a graph rather than for the samples: the explicit join.
+void addFlow(std::vector<Entry>& entries);
 
 }  // namespace nadir::dspstages

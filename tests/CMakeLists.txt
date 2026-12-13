@@ -40,6 +40,16 @@ set_tests_properties(dsp.json_chain_bpsk PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
     LABELS "dsp")
 
+# The graph contract: a fan-out gives both readers the same bytes, two branches equal two separate
+# runs, a loop is refused by naming a node, and a list document converts without changing anything.
+add_executable(graph graph.cpp)
+target_link_libraries(graph PRIVATE nadir_core)
+add_dependencies(graph dsp_stages nadir_pipelines)
+add_test(NAME dsp.graph_contract COMMAND graph)
+set_tests_properties(dsp.graph_contract PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+    LABELS "dsp")
+
 # The stages that turn bits into packets, and the decimator that makes a sample rate fit: where a
 # chain stops being a signal. The properties are the ones a chain relies on -- a partial byte is
 # carried, frames are cut from the marker wherever it falls, a frame that fails its CRC does not go

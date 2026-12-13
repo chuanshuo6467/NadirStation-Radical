@@ -1,0 +1,18 @@
+{
+  "id": "psk-fork",
+  "name": "BPSK bench, two branches",
+  "note": "The bench chain, fanned out after the carrier loop: one branch decides the symbols, the other keeps them soft. No match, so a satellite never selects it. Its purpose is the fan-out itself -- the same node feeding two readers has to give both the same bytes, and a document with no fan-out cannot prove that.",
+  "nodes": [
+    { "id": "agc", "stage": "agc.power", "params": { "target": 1.0 }, "x": 0, "y": 120 },
+    { "id": "timing", "stage": "timing.mm", "params": { "samplesPerSymbol": 4, "loopBandwidth": 0.004 }, "x": 290, "y": 120 },
+    { "id": "carrier", "stage": "costas.bpsk", "params": { "loopBandwidth": 0.02 }, "x": 580, "y": 120 },
+    { "id": "hard", "stage": "slicer.bits", "params": {}, "x": 870, "y": 40 },
+    { "id": "soft", "stage": "slicer.soft", "params": {}, "x": 870, "y": 200 }
+  ],
+  "wires": [
+    { "from": "agc", "to": "timing" },
+    { "from": "timing", "to": "carrier" },
+    { "from": "carrier", "to": "hard" },
+    { "from": "carrier", "to": "soft" }
+  ]
+}

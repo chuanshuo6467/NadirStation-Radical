@@ -41,11 +41,13 @@ add_library(nadir_core SHARED
     src/Settings.cpp
     src/ReceiverBridge.cpp
     src/IqFile.cpp
+    src/Graph.cpp
     src/JsonPipeline.cpp
     "${PROJECT_SOURCE_DIR}/app/support/runtime_logger.cpp"
     include/nadir/core/I18n.h
     include/nadir/core/PluginRegistry.h
     include/nadir/core/ReceiverBridge.h
+    include/nadir/core/Graph.h
     include/nadir/core/IqFile.h)
 target_include_directories(nadir_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include"
     PRIVATE ${NADIR_APP_INCLUDE_DIRS})

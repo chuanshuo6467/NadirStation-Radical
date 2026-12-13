@@ -27,6 +27,7 @@ public:
         nadir::dspstages::addFec(entries_);
         nadir::dspstages::addFraming(entries_);
         nadir::dspstages::addDemodulators(entries_);
+        nadir::dspstages::addFlow(entries_);
     }
 
     int abiVersion() const override { return nadir::sdk::kAbiVersion; }

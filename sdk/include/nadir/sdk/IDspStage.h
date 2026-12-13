@@ -59,6 +59,18 @@ struct StageInfo {
     Buffer::Kind produces = Buffer::Kind::Iq;
     bool sink = false;
     StageRole role = StageRole::Processing;
+
+    // Ports. Almost every stage is one in, one out, which is what the defaults say and what a
+    // linear chain document implies. A channeliser fans one stream into several, and a sync node
+    // takes several streams and hands on one, so the graph runner needs to know how many wires a
+    // node can hold on each side.
+    //
+    // `inputs == 0` means "as many as the document wires to it" and is only honoured for a node
+    // that says so (blocks.sync). Zero inputs on a source node is expressed by having no wires
+    // into it, not by this field. `outputs` is the number of distinct downstream branches the
+    // node's single output buffer may feed, which is what a fan-out is.
+    int inputs = 1;
+    int outputs = 1;
 };
 
 class IDspStage {

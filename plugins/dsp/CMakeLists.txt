@@ -13,6 +13,7 @@ set(NADIR_DSP_STAGES
     stages/Fec.cpp
     stages/Framing.cpp
     stages/Filters.cpp
+    stages/Flow.cpp
     stages/Mapping.cpp
     stages/Timing.cpp)
 

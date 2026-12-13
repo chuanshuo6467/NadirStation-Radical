@@ -28,7 +28,9 @@ namespace nadir::sdk {
 // Bumped whenever a virtual interface in this directory changes in a way that breaks an existing
 // binary. The host refuses a plugin that reports a different number instead of calling through a
 // shifted vtable, which would crash somewhere unrelated several seconds later.
-inline constexpr int kAbiVersion = 4;
+//
+// 5: StageInfo carries ports (inputs/outputs), so a stage can declare a fan-out or a join.
+inline constexpr int kAbiVersion = 5;
 
 // One block of baseband: interleaved I/Q as complex<float>, the unit every stage of the receive
 // chain works on. Shared because the capture thread, the ingress queue and the pipeline all hold

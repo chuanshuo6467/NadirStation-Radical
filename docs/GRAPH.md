@@ -82,7 +82,7 @@ One document, two views. The graph is the document; the linear list is what it d
     { "id": "out1",  "stage": "output.bits.file",  "params": { "path": "a.bits" },   "x": 560, "y": 60  },
     { "id": "out2",  "stage": "output.bits.file",  "params": { "path": "b.bits" },   "x": 560, "y": 180 }
   ],
-  "edges": [
+  "wires": [
     { "from": "src",  "fromPort": 0, "to": "chan", "toPort": 0 },
     { "from": "chan", "fromPort": 0, "to": "dem1", "toPort": 0 },
     { "from": "chan", "fromPort": 1, "to": "dem2", "toPort": 0 },
@@ -92,8 +92,11 @@ One document, two views. The graph is the document; the linear list is what it d
 }
 ```
 
-- `version` is mandatory and bumped when the shape changes; a document from a future version is
-  refused with a message rather than half-read.
+- `version` is bumped when the meaning of a field changes; a document that states a higher number
+  than this build knows is refused with both numbers rather than half-read. A document without the
+  field is read as version 1, which is what every `stages: []` file is.
+- `wires` and `edges` are the same key. The runner reads either and writes `wires`; the earlier
+  spelling is kept because documents exist in the wild by the time a format settles.
 - `x`/`y` are the editor's business and are ignored by the runner; a document written by hand needs
   no coordinates.
 - `fromPort`/`toPort` default to 0, so today's single-in single-out stages look like they always did.
@@ -124,6 +127,25 @@ node carries `ns/block`, blocks/s, samples/s, and whatever `metrics()` it report
 offset, iterations). Those are the badges the editor shows, and the same numbers a headless run
 writes into the manifest.
 
+## What runs today
+
+Not the design -- the code, as of this writing:
+
+| Piece | Where | State |
+|---|---|---|
+| Reading either form, one document model | `core/src/Graph.cpp` | done; `stages: []` converts to the path it implies, `edges` is accepted for `wires`, a future `version` is refused |
+| The executor: topological order, one block index, every node once | `core/src/JsonPipeline.cpp` | done; the order is deterministic, ties broken by document position |
+| A fan-out | wires | done; one output buffer, several readers, no copy |
+| A fan-in | `blocks.sync` | done; the runner concatenates in `toPort` order and the node hands it on |
+| Type checking along the wires | the executor | done at configure, in execution order, so a pass-through node propagates its input kind |
+| A cycle | the executor | refused, naming the nodes in it |
+| Per-node `ns`, `calls`, output size and an FNV hash | `describe()` | done -- the hash is what makes "two branches equal two runs" a test rather than a hope |
+| The canvas: draw, drag, wire, delete, add, save | `tools/chain_graph.cpp` | done |
+
+Not built yet, and for a stated reason each: `pipelined` mode (the edge buffers and the queue exist
+only as depth 1), threads, the memory budget printed before a run, grouping a selection, undo, and
+wire inspection. Those are listed in `REQUIREMENTS.md` as gaps rather than implied to work.
+
 ## The editor
 
 Blueprint-shaped where it helps, and plain where it would not:
@@ -151,6 +173,8 @@ Blueprint-shaped where it helps, and plain where it would not:
 - Undo/redo, autosave, and version history: these are user documents, not settings.
 
 ## Acceptance
+
+The first two and the fifth are covered by `tests/graph.cpp` today; the rest are the target.
 
 1. A v1 linear document converts, runs, and saves as v2 without changing output.
 2. A v2 document with two branches runs and produces the same bytes as two separate linear runs of the
