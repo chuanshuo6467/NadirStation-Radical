@@ -8,8 +8,10 @@ The fork is `chuanshuo6467/NadirStation-Radical`, still in the upstream's fork n
 upstream can be pulled in whenever we want its fixes.
 
 What this line must satisfy is in [`REQUIREMENTS.md`](REQUIREMENTS.md), written from five real
-downlinks rather than from taste. This file says how the missing parts get built; that one says what
-"done" means, including the acceptance list for acceleration.
+downlinks rather than from taste, and for the four people who use a tool like this -- operator,
+experimenter, plugin author, packager -- not for the machine it was developed on. This file says how
+the missing parts get built; that one says what "done" means, including the hardware floor and the
+acceptance list for acceleration.
 
 ## What already exists here
 
@@ -104,6 +106,14 @@ Vulkan over OpenCL for three practical reasons: it is on every driver already sh
 GPU vendors (OpenCL is being dropped on some), one code base runs on AMD/NVIDIA/Intel, and a compute
 shader and a display pipeline can share a device if the interface ever wants to draw spectra from
 VRAM. The cost is verbose setup, which is paid once in `backends/vulkan`.
+
+**Nothing here is sized against one person's desk.** Vulkan 1.1 is the floor so that 2015 cards and
+integrated GPUs are inside the line; CUDA is allowed behind the same interface but ships only if it
+beats Vulkan by 1.25x on the same chain, because a second driver stack is a second thing to install
+and a second thing to break; and on a hybrid laptop the device picker must default to the discrete
+adapter, since silently using the integrated one halves throughput with nothing in the log to say it.
+The same reasoning sets the rest of the floor: four cores without AVX2 and no GPU at all must run a
+6 MS/s chain, and arm64 gets NEON kernels because a Pi with an RTL-SDR is a normal receiver.
 
 ### 5. Order of work
 

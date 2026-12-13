@@ -12,6 +12,37 @@ removes a step the operator has to take, or it removes a way to be silently wron
 target, not a record of work done. The code is still being assembled on top of 2.2.1, and the gaps
 between it and the text below are listed at the end rather than hidden in it.
 
+## Who this is for, and on what
+
+This is an open-source receiver, not a demo tuned to one desk. The five links are the ones that drove
+the design, not the ones it will be used for; **the measure of the architecture is a sixth link added
+by someone else, without asking us.** Everything below is written for the four people who actually
+use software like this.
+
+| Who | What they have | What they must never be asked to do |
+|---|---|---|
+| **Operator** -- one SDR, one satellite | a laptop, Windows, no compiler | install a toolchain, edit a file by hand, read a stack trace |
+| **Experimenter** -- writes chains and instrument tables | the same machine, patience for a text file | compile anything |
+| **Plugin author** -- a new stage or driver | a compiler, quite possibly a different one | match our compiler and Qt version to be loadable |
+| **Packager** -- a distro, a club, a school | a build farm, a policy, a slow link | audit a hundred dependencies or a service |
+
+The hardware floor is a requirement, not an aspiration:
+
+| | Floor | Comfortable | Why the floor is where it is |
+|---|---|---|---|
+| CPU | 4 cores, x86-64 (SSE2 is guaranteed by the architecture), 8 GB | AVX2 or AVX-512, 16 GB | a 6 MS/s chain must run in real time on a laptop that is also doing something else; the DPT links are outside this floor and say so |
+| GPU | none | any Vulkan 1.1 device, integrated included | Vulkan is an optimisation; without it every chain still runs, slower |
+| ARM | Linux arm64, NEON | -- | a Pi 5 with an RTL-SDR is a normal way to run this; NEON is the ARM floor exactly as SSE2 is the x86 one |
+| Disk | 2x the recording size free | NVMe | 300 MB/s from a file input fills a laptop disk with no warning |
+
+**Platforms: Windows 10/11 x64 and Linux x86-64 are supported; Linux arm64 and macOS are best-effort**
+-- built and tested while someone maintains them, and never presented as supported when they are not.
+A download that does not work is worse than no download, so a platform absent from CI is absent from
+the download page.
+
+Deliberately not required of anyone: an account, a network connection, a GPU, a compiler, admin
+rights, or a particular vendor.
+
 ## The links, and the one thing each forces
 
 | Link | Physical layer | What it forces that the others do not |
@@ -179,8 +210,12 @@ Not one kernel -- a list, in order of what it costs at 300-450 MS/s:
 Requirements:
 
 - **Four implementations of one function**, chosen once when a chain starts, never per block:
-  `perf/simd = auto | none | sse2 | avx2 | avx512`, with `NADIR_SIMD` as an environment override for
-  bisecting a difference between two machines.
+  `perf/simd = auto | none | sse2 | avx2 | avx512 | neon`, with `NADIR_SIMD` as an environment override
+  for bisecting a difference between two machines.
+- **Per architecture, not per vendor.** x86-64's floor is SSE2 (guaranteed by the ISA); arm64's floor is
+  NEON. Both are entries in the same dispatch table with the same kernels and the same tests, so a
+  Raspberry Pi is a target of this code rather than a port of it -- and `auto` on arm64 selects NEON
+  and nothing else, which is only expressible because the dispatch is a table rather than `#ifdef`s.
 - **`auto` takes the highest level the binary has and the CPU reports -- AVX-512 included.** The
   reason AVX-512 was ever feared is Intel's server parts, where a 512-bit instruction drops the core
   clock for milliseconds afterwards. AMD Zen 4 and Zen 5 implement AVX-512 without that licence, so on
@@ -289,6 +324,23 @@ Requirements:
   sample, so the front end is the part that must leave.
 - **A named card, a measured number**: FY-3D DPT (150 Msym/s) at >=1x real time on a mid-range
   discrete GPU, with the card and driver in the report.
+- **Vulkan 1.1 is the floor, and it is detected by features, not by version number.** A 2015 card
+  (GTX 950, RX 460) and an Intel iGPU are inside this line; 1.3 features -- descriptor indexing,
+  subgroup operations, timeline semaphores -- are used when present and never required. A backend that
+  needs a card bought this year is not a backend for a community, it is a benchmark.
+- **Three vendors, tested on three vendors**: NVIDIA, AMD and Intel each get a recorded run before the
+  backend is called supported, and CI exercises the path on `lavapipe` so that the shaders are compiled
+  and dispatched on every commit by a machine with no GPU at all. Software Vulkan is slow, and that is
+  exactly what makes it a good correctness target.
+- **Device selection is explicit**: laptops enumerate both the integrated and the discrete adapter, and
+  picking the wrong one halves throughput with nothing in the log to say so. The backend lists devices
+  by name and memory, defaults to the discrete one when there is one, remembers the choice per machine,
+  and refuses to fall back silently.
+- **CUDA is an option, not a second stack to maintain.** NVIDIA is the most common discrete card in
+  this hobby and CUDA is the fastest path on it, so a CUDA backend is allowed behind the same
+  `IDspBackend` and will be measured once the Vulkan segment exists. It ships only if it beats Vulkan
+  by >=1.25x on the same chain: a second driver stack, a multi-gigabyte toolkit dependency and a third
+  thing to break is not worth ten percent. Meanwhile Vulkan already runs on the card.
 - **The integrated GPU on this desk is in scope until measured otherwise.** The 8700G carries a
   Radeon 780M (Vulkan 1.3, no dedicated memory). The front end at 300 MS/s moves about 4.8 GB/s per
   node and about 24 GB/s across five of them, against roughly 83 GB/s of DDR5 -- too close to call
@@ -347,6 +399,45 @@ maintainable by someone who is not its author.
 - **Every string in `lang/`, including a plugin's.** A new stage, field or error that only exists in
   English is a regression; the extractor already finds them, the rule is that it must find none.
 
+## Shipping to a community
+
+The section above is what a single operator needs. This one is what a project needs to survive being
+used by people who are not in the room.
+
+- **Building has to take ten minutes, from a clean checkout, on both platforms.** One command, no
+  script archaeology, no vendored submodule that fails on a distro. A contributor who cannot build does
+  not send a patch, and a patch nobody sends is a project that stops.
+- **A CI matrix that covers what the floor promises**: Windows MSVC and MinGW from the same source,
+  Linux GCC and Clang, Release and Debug, every dispatch the runner can select
+  (`none`, `sse2`, `avx2`, `avx512`) on a runner that has them, `lavapipe` for the Vulkan path, a run
+  with no plugins installed at all, and a run on 1 thread. Anything promised in this file that is not
+  in that matrix is a promise kept by hand, which means not kept.
+- **A plugin index is a file, not a service.** `plugins/index.json`: id, version, ABI, Qt version,
+  compiler, sha256, one line of description, project URL. The application can open it, and fetching it
+  is optional and off by default. No accounts, no reviews, no server to run out of disk -- the unit of
+  sharing is a file, and it stays that way.
+- **A plugin template and a generator.** `nadir-new-plugin stage|receiver|instrument` produces a
+  skeleton that compiles on the first try for each plugin kind. The distance between "I have an idea"
+  and "it loads" is the whole adoption curve of a plugin architecture.
+- **Translation is a pull request.** `lang/*.json` is diffable, CI prints a coverage table per
+  language, and an untranslated string falls back to English rather than showing a key. No proprietary
+  translation service in the loop, because a service is a dependency on a company.
+- **Accessibility, not as a setting**: every control reachable by keyboard, the waterfall and the
+  constellation given text alternatives for screen readers (they are the two things that are colour
+  only today), palettes that are colour-blind safe *by default* rather than by preference, and 200%
+  scaling without clipping. This is cheap now and expensive later.
+- **Licence and attribution, said once and clearly.** The application is AGPL-3.0; the original
+  author's copyright stays in every file that had it; a plugin talks to the application through a
+  published interface and is a separate work, and the repository says so plainly so that a plugin
+  author knows where they stand without asking a lawyer. Decoded data belongs to whoever decoded it;
+  nothing is uploaded, ever.
+- **One button that produces a support bundle**: log, config summary, plugin list with versions and
+  hashes, the chain document and the manifest -- recordings and keys excluded by default. Asking a
+  stranger to hand over a capture is how support stops happening.
+- **A release policy**: semantic version for the application, an ABI integer for plugins, and a
+  documented deprecation window of one minor release. A plugin that breaks on every release is a
+  plugin nobody maintains, and a plugin nobody maintains is the architecture failing.
+
 ## What the code does not have yet
 
 Measured against the stage ABI as it stands (`IDspStage`, `Buffer`, `JsonPipeline`), these are
@@ -369,6 +460,9 @@ a wish list.
 | **No provenance fields** | no place to record plugin versions, backend, SIMD set, TLE -- the manifest is promised but the data has nowhere to come from | `SessionConfig` + manifest |
 | **Chain documents are unversioned** | they are user documents now, and a format change silently breaks the one they saved | pipeline JSON schema |
 | **Products are not crash-safe** | a half-written PNG and a manifest that disagrees with it | outputs |
+| **The ABI needs the same compiler and Qt** | the boundary carries `std::vector`, `QString` and virtuals, so a plugin built with MSVC cannot load into a MinGW build -- which is most of the community, and the least useful answer to it is "build it our way" | a `plugin.json` manifest (abi, Qt, compiler, hash) that is checked and *explained*, plus a C-ABI shim (`const float*`, length, opaque handle) as the portable second path |
+| **No ARM64 build in the matrix** | "a Pi can run it" is untested, and arm64 is where NEON is either right or silently scalar | CI + one NEON kernel family |
+| **No support bundle** | every support thread starts with asking for files a stranger should not have to guess | one archive, recordings and keys excluded |
 
 The three that unblock the most are also the cheapest: **a sample index on the block, a buffer with
 an alignment and a capacity, and a timer on `metrics()`**. They are a header field, an allocator and
@@ -406,14 +500,24 @@ tuning story above stay unbuildable.
    node.
 8. A two-branch document produces the same bytes as the two branches run separately, and does so with
    `lockstep` and `pipelined` alike -- differing only in wall clock.
+9. On the floor machine -- four cores, no AVX2, no GPU, 8 GB -- a 6 MS/s chain runs in real time,
+   every chain in this file loads, and nothing says "unsupported".
+10. A plugin built with a different compiler is either loaded or refused with a message naming the
+    compiler, the Qt version and the ABI -- never a crash, never a silent absence.
+11. The Vulkan path runs on `lavapipe` in CI and has a recorded run on one card from NVIDIA, AMD and
+    Intel each; on a hybrid laptop the device picker defaults to the discrete adapter.
+12. arm64 is green: the same suite on a Pi-class machine, NEON selected, results matching the scalar
+    run.
 
 **Then the five links:**
 
-9. A 20 GB recording of FY-3D DPT runs to completion, can be interrupted and resumed, and produces
-   a manifest that says what it made and what it skipped.
-10. That chain is described by `<satellite>.json` + `<instrument>.json`, with no host change.
-11. Its front end runs as a GPU segment with one copy to the CPU, at no less than 1x real time on a
-   named card -- and falls back to CPU with a line in the log when Vulkan is not there.
-12. FY-4 LRIT round-trips through the existing encoder byte for byte.
-13. FY-3E's two demodulators run as two branches of one graph over one channeliser, on a card that
-   fits.
+13. A 20 GB recording of FY-3D DPT runs to completion, can be interrupted and resumed, and produces
+    a manifest that says what it made and what it skipped.
+14. That chain is described by `<satellite>.json` + `<instrument>.json`, with no host change.
+15. Its front end runs as a GPU segment with one copy to the CPU, at no less than 1x real time on a
+    named card -- and falls back to CPU with a line in the log when Vulkan is not there.
+16. FY-4 LRIT round-trips through the existing encoder byte for byte.
+17. FY-3E's two demodulators run as two branches of one graph over one channeliser, on a card that
+    fits.
+18. A sixth link, written by someone who is not us, as a JSON pair plus at most one plugin, and merged
+    without touching the host. This is the one that decides whether any of the above mattered.

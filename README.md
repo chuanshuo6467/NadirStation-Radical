@@ -6,6 +6,19 @@ By AGcov (BI2QYN) · Version 2.2.0 · [AGPL-3.0](LICENSE)
 
 NADIR Station takes baseband from an SDR or recording on Windows and GNU/Linux. It demodulates the signal, synchronises and corrects frames, then produces imagery and Level-1 and Level-2 products.
 
+## What it needs
+
+| | Floor | Comfortable |
+|---|---|---|
+| CPU | 4 cores, x86-64, 8 GB RAM | AVX2 or AVX-512, 16 GB |
+| GPU | none -- every chain runs without one | any Vulkan 1.1 device, integrated included |
+| ARM | Linux arm64 (NEON) | -- |
+| Platform | Windows 10/11 x64, Linux x86-64 | Linux arm64 and macOS, best-effort |
+
+No account, no network connection, no admin rights and no particular vendor are required. The
+wide-band DPT links are the one exception to the CPU floor and say so in their own document: 150-225
+Msym/s needs SIMD, threads, or a GPU.
+
 ## Supported downlinks
 
 | Satellite | Link | Frequency | Modulation and coding |
