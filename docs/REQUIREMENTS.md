@@ -63,10 +63,20 @@ performance is sized against: 2x oversampling means 300-450 MS/s of complex samp
 
 - **Wide acquisition**: `costas_max_offset` is order 1 MHz and a LEO pass sweeps it. Needs an
   acquisition stage (sweep / preamble detection) plus an adaptive loop bandwidth, not a fixed one.
+- **Doppler, tracked not merely tolerated**: a LEO pass at L band is a few tens of kHz with a rate of
+  order 100 Hz/s at closest approach, which is more than a fixed loop can hold for a whole pass.
+  Retune from the TLE per block, report the residual, and keep the parameters per link -- the
+  geostationary case (UHRIT) needs none of this, which is why it cannot be a global setting.
 - **Clock drift**: minutes at 225 Msym/s accumulate a timing error; fractional resampling and rate
-  estimation, given that a recording's true sample rate is often unknown.
+  estimation, given that a recording's true sample rate is often unknown. The estimate is reported in
+  **ppm**, because that number is the first thing to check when a lock dies halfway through.
+- **Overload looks like signal**: a clipped ADC produces a spectrum that decodes briefly and fails
+  later. Report the clip fraction and back the gain off before the pass is lost, live and on replay.
 - **IQ imbalance / image rejection**: at 300 MHz of front end, the image and the DC spike are no
   longer cosmetic.
+- **Pre-arm, because a pass is five minutes**: the device open, the chain built and validated, and the
+  first block already flowing before AOS -- a twenty-second setup takes a seventh of the pass.
+  End-to-end latency from sample to product is measured and reported, not guessed.
 
 ### Data layer
 
@@ -82,6 +92,16 @@ performance is sized against: 2x oversampling means 300-450 MS/s of complex samp
 ### Use layer
 
 - **Naming and a manifest** for dozens of products; the manifest doubles as provenance.
+- **Geometry travels with the picture.** An imaging product carries its line time, scan geometry and
+  the per-line latitude and longitude. A PNG without navigation is a photograph of the sky: it cannot
+  be overlaid, compared with another pass, or handed to anyone as data.
+- **Units and calibration.** Counts become radiance through a table whose provenance is recorded, and
+  the product says which of the two it contains. A "calibrated" file with no stated unit is worse than
+  an uncalibrated one, because it will be trusted.
+- **Levels, defined.** L0 is bits and frames as received; L1 is calibrated, geolocated instrument
+  data; L2 is derived products (SST, cloud mask, rain rate), which this line does not build and must
+  not preclude. The README already claims Level-1 and Level-2, so the vocabulary needs a definition
+  rather than a badge.
 - **Interoperable output**: `.C10`, MERSI `.bin`, HDF5/NetCDF. A user hands results to other software.
 - **Unattended operation**: start and stop on a pass, retry, stop before the disk fills.
 - **Diagnostics, not `no lock`**: constellation, eye, EVM, spectrum, BER curve. Tuning a threshold
@@ -89,6 +109,54 @@ performance is sized against: 2x oversampling means 300-450 MS/s of complex samp
 - **A/B**: run twice, change one parameter, compare results and timings side by side.
 - **VRAM budget and degradation**: 300 MS/s x float32 x several chains does not fit; chunk, half
   precision, or upload cs8 -- never crash.
+
+## What the chain must not lose
+
+A monolith decodes; a chain of thirty stages is thirty chances to be slightly worse. These are the
+tests that make "modular" mean *the same receiver*, not *a comparable one*.
+
+- **Sensitivity, measured against the monolith.** On the same recording, within **0.2 dB Es/N0** of the
+  pre-refactor implementation at the 99% frame threshold in [`THRESHOLDS.md`](THRESHOLDS.md). A tenth
+  of a dB per boundary, thirty times, is a different receiver -- and nobody notices until a marginal
+  pass fails at 03:00.
+- **Block-size invariance.** Identical products at 4k, 64k and 1M samples per block. This one test
+  catches the whole class of carving bugs: a filter that forgets its history, a resampler that restarts
+  its phase, a timing loop that re-acquires, an AGC that settles per block, a frame sync that gives up
+  at a boundary. Every stage that carries state has to survive a block edge, and the test is the only
+  thing that proves it does.
+- **Warm-up is stated, not hidden.** The first N samples of a chain are transient. N is reported per
+  node, and transient output is not counted as a failed frame.
+- **The same answer on both platforms.** CI runs the golden recordings on Windows and Linux and
+  compares: bit-exact for integer kernels, inside the declared tolerance for float. Platform divergence
+  within one project is the quietest bug in DSP.
+- **One numeric policy, written once.** float32 on the signal path; float64 for filter design and for
+  anything accumulated over a long window; integers only where the algorithm defines them (Viterbi
+  metrics, LDPC messages, RS symbols). No stage changes width silently, and nothing accumulates in
+  float32 for a whole pass.
+
+## Inputs from strangers
+
+Everything this program reads can come from someone else: chain documents, instrument tables,
+recordings, key files, plugin manifests. That is the threat model -- not a network stack, but a file a
+stranger sent.
+
+- **A malformed document is a message, not a crash.** JSON documents, WAV and raw headers, the CCSDS
+  packet parser and the instrument bit layout are fuzzed with a corpus in CI. A file from a stranger is
+  the whole attack surface, and "it crashed" is the one bug report nobody can act on.
+- **A bit layout is validated before it is trusted.** An instrument table declares offsets and widths;
+  a wrong table must be refused with the field named, because a naive unpack reads past the buffer and
+  a crash is the *good* outcome.
+- **UTF-8 paths, C-locale numbers.** Chinese user directories are normal; a German locale writes `1,5`.
+  A document has to parse the same on both. Two lines of code, and one class of bug report that never
+  arrives.
+- **Keys are never logged and never bundled**; a missing key is a degraded run with a named gap, not a
+  failure.
+- **A third-party stage that faults takes the process -- so say it.** Out-of-process plugins are the
+  real answer and are not in this line; what is required is that the crash dump names the node and the
+  plugin, and that the documentation states plainly that in-process plugins are trusted code.
+- **Resource claims are checked before they are acted on.** A document asking for a 10^9-sample buffer,
+  or a stage that allocates per sample, must be refused by the pre-flight budget with the number --
+  not by the OOM killer five minutes into a pass.
 
 ## The model: one new downlink = three files, no host change
 
@@ -460,9 +528,13 @@ a wish list.
 | **No provenance fields** | no place to record plugin versions, backend, SIMD set, TLE -- the manifest is promised but the data has nowhere to come from | `SessionConfig` + manifest |
 | **Chain documents are unversioned** | they are user documents now, and a format change silently breaks the one they saved | pipeline JSON schema |
 | **Products are not crash-safe** | a half-written PNG and a manifest that disagrees with it | outputs |
-| **The ABI needs the same compiler and Qt** | the boundary carries `std::vector`, `QString` and virtuals, so a plugin built with MSVC cannot load into a MinGW build -- which is most of the community, and the least useful answer to it is "build it our way" | a `plugin.json` manifest (abi, Qt, compiler, hash) that is checked and *explained*, plus a C-ABI shim (`const float*`, length, opaque handle) as the portable second path |
+| **The ABI needs the same compiler and Qt** | the boundary carries `std::vector`, `QString` and virtuals, so a plugin has to be built with the same toolchain. That is a decision, not an accident: MinGW 13 + Qt 6.8 here | a `plugin.json` manifest (abi, Qt, compiler, hash) that is checked and *explained* -- the manifest names the toolchain instead of the interface pretending to be portable across every ABI in existence |
 | **No ARM64 build in the matrix** | "a Pi can run it" is untested, and arm64 is where NEON is either right or silently scalar | CI + one NEON kernel family |
 | **No support bundle** | every support thread starts with asking for files a stranger should not have to guess | one archive, recordings and keys excluded |
+| **No block-size invariance test** | the single test that proves a stage carries its state across a block edge does not exist, so every carving bug is invisible until a satellite | a runner test over 4k/64k/1M on one recording |
+| **No sensitivity harness against the monolith** | "we did not lose a tenth of a dB" is currently an opinion | the pre-refactor build kept as a reference target, both run on one recording |
+| **No fuzzing, and tables are trusted** | an instrument table is arithmetic over a stranger's offsets; a wrong one reads past the buffer | corpus in CI + layout validation before use |
+| **No geometry or units in a product** | a PNG carries pixels and a filename; no line time, no lat/lon, no radiance | outputs + instrument schema |
 
 The three that unblock the most are also the cheapest: **a sample index on the block, a buffer with
 an alignment and a capacity, and a timer on `metrics()`**. They are a header field, an allocator and
@@ -502,22 +574,32 @@ tuning story above stay unbuildable.
    `lockstep` and `pipelined` alike -- differing only in wall clock.
 9. On the floor machine -- four cores, no AVX2, no GPU, 8 GB -- a 6 MS/s chain runs in real time,
    every chain in this file loads, and nothing says "unsupported".
-10. A plugin built with a different compiler is either loaded or refused with a message naming the
-    compiler, the Qt version and the ABI -- never a crash, never a silent absence.
+10. A plugin built against another Qt or compiler is refused with a message naming the Qt version,
+    the compiler and the ABI, and how to rebuild it -- never a crash, never a silent absence. The
+    toolchain is one by decision; the message is the feature.
 11. The Vulkan path runs on `lavapipe` in CI and has a recorded run on one card from NVIDIA, AMD and
     Intel each; on a hybrid laptop the device picker defaults to the discrete adapter.
 12. arm64 is green: the same suite on a Pi-class machine, NEON selected, results matching the scalar
     run.
+13. **The chain is no worse than the monolith**: within 0.2 dB Es/N0 at the 99% frame threshold, and
+    identical products at 4k, 64k and 1M samples per block. A stage that resets its state at a block
+    edge fails this before it ever reaches a satellite.
+14. Windows and Linux produce the same golden products, inside the declared tolerances, from the same
+    recordings and the same documents.
+15. A fuzz corpus of malformed documents, headers and instrument tables produces messages and no
+    crashes, and a table with a wrong bit offset is refused with the field named.
+16. A Chinese path and a German locale open, run and produce identical output to an ASCII path in an
+    English locale.
 
 **Then the five links:**
 
-13. A 20 GB recording of FY-3D DPT runs to completion, can be interrupted and resumed, and produces
+17. A 20 GB recording of FY-3D DPT runs to completion, can be interrupted and resumed, and produces
     a manifest that says what it made and what it skipped.
-14. That chain is described by `<satellite>.json` + `<instrument>.json`, with no host change.
-15. Its front end runs as a GPU segment with one copy to the CPU, at no less than 1x real time on a
+18. That chain is described by `<satellite>.json` + `<instrument>.json`, with no host change.
+19. Its front end runs as a GPU segment with one copy to the CPU, at no less than 1x real time on a
     named card -- and falls back to CPU with a line in the log when Vulkan is not there.
-16. FY-4 LRIT round-trips through the existing encoder byte for byte.
-17. FY-3E's two demodulators run as two branches of one graph over one channeliser, on a card that
+20. FY-4 LRIT round-trips through the existing encoder byte for byte.
+21. FY-3E's two demodulators run as two branches of one graph over one channeliser, on a card that
     fits.
-18. A sixth link, written by someone who is not us, as a JSON pair plus at most one plugin, and merged
+22. A sixth link, written by someone who is not us, as a JSON pair plus at most one plugin, and merged
     without touching the host. This is the one that decides whether any of the above mattered.

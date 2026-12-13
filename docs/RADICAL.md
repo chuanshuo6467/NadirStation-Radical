@@ -141,6 +141,9 @@ so.
 ## Rules this line keeps
 
 - A plugin never links the executable; only Qt and the SDK headers cross the boundary.
+- **A chain that loses more than 0.2 dB against the monolith is a regression, however clean the
+  architecture.** The same recording, the same threshold, both implementations, and the number goes in
+  the pull request.
 - Every plugin declares a scalar path. A backend, a SIMD level or a thread count is an optimisation,
   never a requirement.
 - ABI is bumped in the header when a virtual changes; the host refuses the wrong number and says so
