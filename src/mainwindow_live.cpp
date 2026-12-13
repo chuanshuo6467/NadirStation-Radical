@@ -1,6 +1,7 @@
 // The Live page: receiver controls on the left, the spectrum in the middle, the constellation,
 // receive quality and the image preview on the right.
 #include "mainwindow.h"
+#include "pluginregistry.h"
 #include "uikit.h"
 #include "snrtrend.h"
 #include "snrmeter.h"
@@ -80,8 +81,18 @@ QWidget* MainWindow::makeControlPanel() {
     lay->addWidget(label(QStringLiteral("Signal source"), "SectionTitle"));
     auto* sourceBox = new QWidget;
     Form sourceForm(sourceBox);
+    // The list is whatever the input plugins declare, in the order they asked for. That order is the
+    // one this box has always had (Pluto, RTL-SDR, File, HackRF, Pluto USB, SatDump, USRP B210), so
+    // a settings file that stores an index still selects the same input after the move.
     inputSource_ = new QComboBox;
-    inputSource_->addItems({"Pluto IP", "RTL-SDR", "File input (WAV / cs16 / cs8)", "HackRF One", "Pluto USB", "SatDump SDR Server", "USRP B210 (UHD)"});
+    nadirstation::PluginRegistry::instance().scanOnce();
+    const auto& knownInputs = nadirstation::PluginRegistry::instance().receivers();
+    for (const auto& info : knownInputs) inputSource_->addItem(info.name, info.id);
+    if (knownInputs.isEmpty()) {
+        // An empty box would look like a bug; say what happened instead.
+        inputSource_->addItem(QStringLiteral("No input plugins found"));
+        inputSource_->setEnabled(false);
+    }
     sourceForm.row(QStringLiteral("Input"), inputSource_);
     dcBlocking_ = new QCheckBox(QStringLiteral("DC blocking"));
     dcBlocking_->setChecked(QSettings(QStringLiteral("AGcov"), QStringLiteral("NadirStation"))

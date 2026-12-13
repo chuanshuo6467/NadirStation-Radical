@@ -221,6 +221,8 @@ private:
     // Values are the Input box indices.
     enum class InputSource { None = -1, Pluto, Rtl, File, HackRf, PlutoUsb, SatDump, B210 };
     InputSource activeInput_ = InputSource::None;
+    // The id the selected entry stands for, which is what the registry knows a driver by.
+    QString currentSourceId() const;
     void finishRx(bool inputFinished);
     void stopIqRecording();
     void refreshRecordButton();

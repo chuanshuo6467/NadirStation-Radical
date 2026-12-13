@@ -1859,3 +1859,7 @@ double MainWindow::sampleRateHz() const {
         return sampleRateManual_ ? std::round(sampleRateManual_->value() * 1e6) : 0.0;
     return std::round(sampleRate_->currentText().section(QLatin1Char(' '), 0, 0).toDouble() * 1e6);   // "2.500 MS/s"
 }
+
+QString MainWindow::currentSourceId() const {
+    return inputSource_ ? inputSource_->currentData().toString() : QString();
+}
