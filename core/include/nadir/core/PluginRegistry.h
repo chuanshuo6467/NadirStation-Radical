@@ -121,20 +121,42 @@ public:
     // "plugins/pipe_fy2.so: built for SDK 2, this is 1" -- shown in Settings, one line each.
     QStringList loadErrors() const { return errors_; }
 
+    // What was loaded, and how far it can be trusted. A plugin is a program: the hash is there so a
+    // file can be compared with the one the project published, and the sidecar (a `<name>.json`
+    // beside the library) is what lets a mismatch be refused *before* the library is trusted rather
+    // than after its code has run.
+    struct PluginRecord {
+        QString fileName;          // "sdr_pluto.dll"
+        QString path;              // canonical absolute path, never a relative one
+        QString sha256;            // lowercase hex, of the file as loaded
+        int abi = -1;              // declared by the sidecar, -1 when there is none
+        bool verified = false;     // sidecar present and its abi and Qt match this build
+        QStringList provides;      // "receiver pluto", "stage fir.rrc"
+        QStringList capabilities;  // disclosed, not enforced
+    };
+    QList<PluginRecord> loadedPlugins() const { return records_; }
+
 private:
     PluginRegistry() = default;
     bool adopt(QPluginLoader* loader, const QString& path);
     void addPipelineHooks(sdk::IPipelinePlugin* plugin, QPluginLoader* loader);
     void addReceiverHooks(sdk::IReceiverPlugin* plugin, QPluginLoader* loader);
     void addStageHooks(sdk::IStagePlugin* plugin, QPluginLoader* loader);
+    // Refuses any file that resolves outside the directories this run was told to trust, which is
+    // also what stops a symlink from turning a plugin directory into "load anything anywhere".
+    bool trustedPath(const QString& path, QString* why);
+    void ensureRoots();
 
     struct PipelineHook { sdk::IPipelinePlugin* plugin = nullptr; QString id; };
     struct ReceiverHook { sdk::IReceiverPlugin* plugin = nullptr; QString id; };
     struct StageHook { sdk::IStagePlugin* plugin = nullptr; QString id; };
 
     QStringList searchPaths_;
+    QStringList roots_;      // canonical forms of searchPaths_, what a plugin has to be inside
     QStringList scanned_;
     QStringList errors_;
+    QList<PluginRecord> records_;
+    PluginRecord pending_;   // the record being filled while one library is adopted
     QList<QPluginLoader*> loaders_;
     QHash<QString, PipelineHook> pipelineHooks_;
     QHash<QString, ReceiverHook> receiverHooks_;

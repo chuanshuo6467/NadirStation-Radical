@@ -54,6 +54,14 @@ QIcon applicationIcon() {
 }  // namespace
 
 int main(int argc, char** argv) {
+#ifdef Q_OS_WIN
+    // Before anything loads a library. The directory the process was started from is the one place an
+    // unrelated DLL can come from, and it used to be searched before the system directory; removing it
+    // leaves a plugin's own dependencies resolving normally while a stray copy in the working directory
+    // is no longer picked up. The stronger form (LOAD_LIBRARY_SEARCH_DEFAULT_DIRS, which also drops
+    // PATH) belongs with packaging, once the Qt runtime is guaranteed to sit beside the executable.
+    SetDllDirectoryW(L"");
+#endif
     QApplication app(argc, argv);
     nadirstation::log::init();
     nadirstation::log::installCrashHandlers();
@@ -81,6 +89,16 @@ int main(int argc, char** argv) {
             .arg(registry.receivers().size()).arg(registry.pipelines().size()).arg(registry.stages().size()));
         for (const auto& error : registry.loadErrors())
             nadirstation::log::write(QStringLiteral("Plugin not loaded: %1").arg(error));
+        // A plugin is a program: one line per file, with the hash that identifies it and whether it
+        // came with a manifest that agreed with this build. The list is what a support bundle quotes
+        // and what a user compares against a published index.
+        for (const auto& plugin : registry.loadedPlugins()) {
+            nadirstation::log::write(QStringLiteral("Plugin %1  abi=%2  %3  sha256=%4")
+                .arg(plugin.fileName,
+                     plugin.abi >= 0 ? QString::number(plugin.abi) : QStringLiteral("-"),
+                     plugin.verified ? QStringLiteral("manifest ok") : QStringLiteral("no manifest"),
+                     plugin.sha256.left(16)));
+        }
     }
 
     nadirstation::ui::apply(app);

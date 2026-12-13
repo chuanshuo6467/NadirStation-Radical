@@ -37,6 +37,22 @@ reason in `PluginRegistry::loadErrors()` and on the About box, instead of callin
 vtable and crashing somewhere unrelated. When you change a virtual in `sdk/`, bump
 `kAbiVersion` in `sdk/include/nadir/sdk/Types.h` and rebuild every plugin.
 
+**A plugin is a program, and it is loaded as one.** Nothing is sandboxed: the library runs in the
+application's process with the operator's rights, so it can read the recordings, write anywhere, open
+the key file and use the network. Two consequences follow, and both are enforced:
+
+- **Only files inside the plugin directory load.** The registry canonicalises the path first, so a
+  symlink that points elsewhere is refused, and a copy of a good plugin in a temp folder is refused
+  with the directory named. Nothing is ever fetched and loaded automatically.
+- **Each library carries a sidecar** (`<name>.json`, written by `nadir_add_plugin` from
+  `plugins/plugin.json.in`) holding `abi`, `qt`, `compiler` and `capabilities`. The ABI and the Qt
+  major.minor are checked **before** `QPluginLoader` touches the file, so an incompatible library is
+  refused without its code running. `capabilities` (`devices`, `network`, `files:read`, `files:write`)
+  is disclosure, not a permission system -- it is shown when a plugin is added, and it stops nothing.
+
+The hash of every loaded library is computed and logged with its name and ABI, which is what a
+published `plugins/index.json` is compared against and what a support bundle quotes.
+
 **Callbacks arrive on the driver's thread.** The host marshals them; a plugin does not need to know
 which thread it is on. The reverse is not true: a plugin must not touch a widget, and `start()` must
 return promptly — do the work on the thread that already exists inside the driver.
@@ -183,9 +199,11 @@ target_include_directories(sdr_airspy PRIVATE ${NADIR_APP_INCLUDE_DIRS})
 target_link_libraries(sdr_airspy PRIVATE nadir_core)
 ```
 
-`nadir_add_plugin` handles the `Q_PLUGIN_METADATA`, the moc and the output directory. Copy the DLL
-(next to `NADIR_Station`) into `<app>/plugins/`, restart: the entry is in the list. If it is not,
-the reason is on the About box under "Plugin errors" — an ABI mismatch names both numbers.
+`nadir_add_plugin` handles the `Q_PLUGIN_METADATA`, the moc, the output directory and the sidecar.
+The last argument group is worth using: `CAPABILITIES devices network` states, in the file the host
+reads before loading anything, what the plugin touches. Copy the DLL **and its `.json`** into
+`<app>/plugins/`, restart: the entry is in the list. If it is not, the reason is on the About box under
+"Plugin errors", and an ABI or Qt mismatch names both numbers and says to rebuild.
 
 ## Adding a DSP stage
 

@@ -571,8 +571,8 @@ a wish list.
 | **No sensitivity harness against the monolith** | "we did not lose a tenth of a dB" is currently an opinion | the pre-refactor build kept as a reference target, both run on one recording |
 | **No fuzzing, and tables are trusted** | an instrument table is arithmetic over a stranger's offsets; a wrong one reads past the buffer | corpus in CI + layout validation before use |
 | **No geometry or units in a product** | a PNG carries pixels and a filename; no line time, no lat/lon, no radiance | outputs + instrument schema |
-| **Plugins load by bare path, with the default DLL search order** | that is how Windows applications get owned: a stray or hijacked dependency in the working directory is loaded before the intended one | plugin directory policy + `SetDefaultDllDirectories` + canonical-path check |
-| **No hash, no index, no first-run list** | a stranger's DLL is indistinguishable from the project's, and the trust decision happens invisibly | `plugin.json` + `plugins/index.json` + one dialog |
+| **DLL search order is only partly hardened** | the working directory is out of the search order now; `PATH` is still in, because a development build finds Qt there | `SetDefaultDllDirectories` with the packaging work, when the Qt runtime is guaranteed beside the executable |
+| **No published index and no first-run list** | every loaded library has a SHA-256 in the log, but there is nothing to compare it against and no dialog the first time a machine loads plugins | `plugins/index.json` + one dialog |
 
 The three that unblock the most are also the cheapest: **a sample index on the block, a buffer with
 an alignment and a capacity, and a timer on `metrics()`**. They are a header field, an allocator and

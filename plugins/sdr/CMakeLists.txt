@@ -1,9 +1,10 @@
 # One DLL per input. Each compiles the driver it wraps; none of them sees the application.
-nadir_add_plugin(sdr_pluto WITH_DSP SOURCES sdr_pluto.cpp drivers/plutoreceiver.cpp)
-nadir_add_plugin(sdr_rtlsdr WITH_DSP SOURCES sdr_rtlsdr.cpp drivers/rtlsdrreceiver.cpp)
-nadir_add_plugin(sdr_hackrf WITH_DSP SOURCES sdr_hackrf.cpp drivers/hackrfreceiver.cpp)
-nadir_add_plugin(sdr_satdump WITH_DSP SOURCES sdr_satdump.cpp drivers/satdumpreceiver.cpp)
-nadir_add_plugin(sdr_file WITH_DSP SOURCES sdr_file.cpp drivers/wavreceiver.cpp)
+# Every one of them touches hardware, which is what the sidecar discloses.
+nadir_add_plugin(sdr_pluto WITH_DSP CAPABILITIES devices SOURCES sdr_pluto.cpp drivers/plutoreceiver.cpp)
+nadir_add_plugin(sdr_rtlsdr WITH_DSP CAPABILITIES devices SOURCES sdr_rtlsdr.cpp drivers/rtlsdrreceiver.cpp)
+nadir_add_plugin(sdr_hackrf WITH_DSP CAPABILITIES devices SOURCES sdr_hackrf.cpp drivers/hackrfreceiver.cpp)
+nadir_add_plugin(sdr_satdump WITH_DSP CAPABILITIES devices network SOURCES sdr_satdump.cpp drivers/satdumpreceiver.cpp)
+nadir_add_plugin(sdr_file WITH_DSP CAPABILITIES files:read SOURCES sdr_file.cpp drivers/wavreceiver.cpp)
 
 foreach(_receiver sdr_pluto sdr_rtlsdr sdr_hackrf sdr_satdump sdr_file)
     target_include_directories(${_receiver} PRIVATE

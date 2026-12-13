@@ -14,6 +14,16 @@ set_tests_properties(plugins.load_and_instantiate PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
     LABELS "plugins")
 
+# What may be loaded, and what may not. Same library, copied outside the plugin directory, has to be
+# refused -- that is the difference between a registry and a random DLL loader.
+add_executable(plugin_trust plugin_trust.cpp)
+target_link_libraries(plugin_trust PRIVATE nadir_core)
+add_dependencies(plugin_trust sdr_pluto sdr_rtlsdr dsp_stages)
+add_test(NAME plugins.trust COMMAND plugin_trust)
+set_tests_properties(plugins.trust PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+    LABELS "plugins")
+
 # The Viterbi decoder carries its own round trip: encode a known message, decode it, compare. It
 # needs no recording, so a broken decoder cannot be mistaken for a broken signal.
 if(TARGET NadirStation_GK2ATest)

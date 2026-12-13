@@ -3,12 +3,43 @@
 #include <nadir/core/PluginRegistry.h>
 
 #include <QCoreApplication>
+#include <QCryptographicHash>
 #include <QDir>
+#include <QFile>
 #include <QFileInfo>
+#include <QJsonDocument>
 #include <QPluginLoader>
 #include <QJsonObject>
 
 namespace nadir {
+namespace {
+
+// Both paths come from QFileInfo::canonicalFilePath(), which resolves symlinks and normalises the
+// case as the filesystem spells it, so this comparison is not fooled by an alias.
+bool insideRoot(const QString& canonicalFile, const QStringList& roots) {
+    for (const auto& root : roots) {
+        if (root.isEmpty()) continue;
+        if (canonicalFile == root) return true;
+        if (canonicalFile.startsWith(root + QLatin1Char('/'))) return true;
+    }
+    return false;
+}
+
+QString hashOf(const QString& path) {
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly)) return {};
+    QCryptographicHash hash(QCryptographicHash::Sha256);
+    if (!hash.addData(&file)) return {};
+    return QString::fromLatin1(hash.result().toHex());
+}
+
+// The sidecar sits beside the library and is named after it: sdr_pluto.dll -> sdr_pluto.json.
+QString sidecarPath(const QString& canonical) {
+    const QFileInfo info(canonical);
+    return info.absolutePath() + QLatin1Char('/') + info.completeBaseName() + QStringLiteral(".json");
+}
+
+}  // namespace
 
 PluginRegistry& PluginRegistry::instance() {
     static PluginRegistry registry;
@@ -17,12 +48,37 @@ PluginRegistry& PluginRegistry::instance() {
 
 void PluginRegistry::setSearchPaths(const QStringList& paths) {
     searchPaths_ = paths;
+    roots_.clear();
+}
+
+void PluginRegistry::ensureRoots() {
+    if (!roots_.isEmpty() || searchPaths_.isEmpty()) return;
+    for (const auto& path : searchPaths_) {
+        const auto canonical = QDir(path).canonicalPath();
+        if (!canonical.isEmpty()) roots_.append(canonical);
+    }
+}
+
+bool PluginRegistry::trustedPath(const QString& path, QString* why) {
+    ensureRoots();
+    if (path.isEmpty()) {
+        if (why) *why = QStringLiteral("no file name");
+        return false;
+    }
+    if (!insideRoot(path, roots_)) {
+        if (why)
+            *why = QStringLiteral("%1: outside the plugin directory (%2)")
+                       .arg(QFileInfo(path).fileName(), roots_.value(0, QStringLiteral("none configured")));
+        return false;
+    }
+    return true;
 }
 
 void PluginRegistry::scan() {
     if (searchPaths_.isEmpty()) {
         searchPaths_.append(QDir(QCoreApplication::applicationDirPath()).filePath(QStringLiteral("plugins")));
     }
+    ensureRoots();
     const QStringList filters =
 #ifdef Q_OS_WIN
         {QStringLiteral("*.dll")};
@@ -36,39 +92,95 @@ void PluginRegistry::scan() {
         QDir dir(path);
         if (!dir.exists()) continue;
         for (const auto& entry : dir.entryInfoList(filters, QDir::Files, QDir::Name)) {
-            const auto file = entry.absoluteFilePath();
-            if (scanned_.contains(file)) continue;
-            scanned_.append(file);
-            loadFile(file);
+            // Canonical, not absolute: a symlink into a home directory is not a plugin in the
+            // plugin directory, whatever it points at.
+            const auto file = entry.canonicalFilePath();
+            if (file.isEmpty() || scanned_.contains(file)) continue;
+            loadFile(file);   // records the file in scanned_, so a second scan is a no-op
         }
     }
 }
 
 bool PluginRegistry::loadFile(const QString& path, QString* error) {
-    auto* loader = new QPluginLoader(path);
+    const auto canonical = QFileInfo(path).canonicalFilePath();
+    QString why;
+    if (canonical.isEmpty()) {
+        const auto message = QStringLiteral("%1: no such file").arg(QFileInfo(path).fileName());
+        errors_.append(message);
+        if (error) *error = message;
+        return false;
+    }
+    if (!trustedPath(canonical, &why)) {
+        errors_.append(why);
+        if (error) *error = why;
+        return false;
+    }
+    if (scanned_.contains(canonical)) return true;   // scan() recorded it before calling in
+    scanned_.append(canonical);
+
+    // Read what the plugin says about itself before trusting it with a single instruction. The hash
+    // is always computed, because it is what a published index can be compared against; the sidecar
+    // is optional, and when it exists its ABI and Qt have to match this build.
+    pending_ = PluginRecord{};
+    pending_.fileName = QFileInfo(canonical).fileName();
+    pending_.path = canonical;
+    pending_.sha256 = hashOf(canonical);
+
+    const QString sidecar = sidecarPath(canonical);
+    if (QFileInfo::exists(sidecar)) {
+        QFile file(sidecar);
+        if (file.open(QIODevice::ReadOnly)) {
+            const auto object = QJsonDocument::fromJson(file.readAll()).object();
+            if (object.contains(QStringLiteral("abi"))) pending_.abi = object.value(QStringLiteral("abi")).toInt(-1);
+            if (pending_.abi >= 0 && pending_.abi != sdk::kAbiVersion) {
+                const auto message =
+                    QStringLiteral("%1: built for SDK %2, this build speaks %3 -- rebuild it against this SDK")
+                        .arg(pending_.fileName).arg(pending_.abi).arg(sdk::kAbiVersion);
+                errors_.append(message);
+                if (error) *error = message;
+                return false;
+            }
+            const auto qt = object.value(QStringLiteral("qt")).toString();
+            const auto ours = QString::fromLatin1(QT_VERSION_STR);
+            if (!qt.isEmpty() && qt != ours && qt.section(QLatin1Char('.'), 0, 1) != ours.section(QLatin1Char('.'), 0, 1)) {
+                const auto message = QStringLiteral("%1: built against Qt %2, this build is Qt %3")
+                                         .arg(pending_.fileName, qt, ours);
+                errors_.append(message);
+                if (error) *error = message;
+                return false;
+            }
+            pending_.capabilities = object.value(QStringLiteral("capabilities")).toVariant().toStringList();
+            pending_.verified = pending_.abi >= 0;
+        }
+    }
+
+    auto* loader = new QPluginLoader(canonical);
     // Keep the plugin loaded even when no object of it is alive: a pipeline is created and destroyed
     // per reception, and reloading the library between passes costs seconds on a spinning disk.
     loader->setLoadHints(QLibrary::PreventUnloadHint);
 
     const auto instance = loader->instance();
     if (!instance) {
-        const auto why = QStringLiteral("%1: %2").arg(QFileInfo(path).fileName(), loader->errorString());
-        errors_.append(why);
-        if (error) *error = why;
+        const auto message = QStringLiteral("%1: %2").arg(pending_.fileName, loader->errorString());
+        errors_.append(message);
+        if (error) *error = message;
         delete loader;
         return false;
     }
 
-    if (adopt(loader, path)) {
+    if (adopt(loader, canonical)) {
         loaders_.append(loader);
+        records_.append(pending_);
+        pending_ = PluginRecord{};
         return true;
     }
 
-    const auto why = QStringLiteral("%1: not a Nadir Station plugin").arg(QFileInfo(path).fileName());
-    errors_.append(why);
-    if (error) *error = why;
+    const auto message = QStringLiteral("%1: not a Nadir Station plugin").arg(pending_.fileName);
+    errors_.append(message);
+    if (error) *error = message;
     loader->unload();
     delete loader;
+    pending_ = PluginRecord{};
     return false;
 }
 
@@ -110,6 +222,7 @@ void PluginRegistry::addPipelineHooks(sdk::IPipelinePlugin* plugin, QPluginLoade
         }
         pipelineHooks_.insert(info.id, PipelineHook{plugin, info.id});
         pipelineInfo_.append(info);
+        pending_.provides.append(QStringLiteral("pipeline %1").arg(info.id));
     }
 }
 
@@ -122,6 +235,7 @@ void PluginRegistry::addReceiverHooks(sdk::IReceiverPlugin* plugin, QPluginLoade
         receiverHooks_.insert(info.id, ReceiverHook{plugin, info.id});
         receiverInfo_.append(info);
         receiverFields_.insert(info.id, plugin->fields(info.id));
+        pending_.provides.append(QStringLiteral("receiver %1").arg(info.id));
     }
 }
 
@@ -136,6 +250,7 @@ void PluginRegistry::addStageHooks(sdk::IStagePlugin* plugin, QPluginLoader*) {
             if (existing.id == info.id) { existing = info; replaced = true; break; }
         }
         if (!replaced) stageInfo_.append(info);
+        pending_.provides.append(QStringLiteral("stage %1").arg(info.id));
     }
 }
 

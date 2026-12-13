@@ -50,6 +50,14 @@ target_include_directories(nadir_sdk INTERFACE "${PROJECT_SOURCE_DIR}/sdk/includ
 # Where every plugin lands, next to the executable's plugins/ folder.
 set(NADIRSTATION_PLUGIN_DIR "${NADIR_RUNTIME_DIR}/plugins" CACHE PATH "Plugin output directory")
 
+# The SDK number, read from the header rather than typed twice. Each plugin gets a sidecar carrying
+# it (plugins/plugin.json.in), and the host refuses a library whose sidecar disagrees before calling
+# into it -- so this number has to be the same one the compiler sees.
+file(STRINGS "${PROJECT_SOURCE_DIR}/sdk/include/nadir/sdk/Types.h" _nadir_abi_line REGEX "kAbiVersion[ \t]*=")
+string(REGEX MATCH "[0-9]+" NADIRSTATION_SDK_ABI "${_nadir_abi_line}")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+    "${PROJECT_SOURCE_DIR}/sdk/include/nadir/sdk/Types.h")
+
 
 # libiio is only needed by the PlutoSDR input, which is a plugin now. Called for the plugin and,
 # for the live probe tool, for the executable as well.
