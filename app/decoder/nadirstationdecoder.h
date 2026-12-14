@@ -88,6 +88,9 @@ public:
     // thread when the document says nothing), which is what every build did before the runner.
     void setChainThreads(int threads) { chainThreads_ = threads; pipelineDirty_ = true; }
     void setIngressBackpressureEnabled(bool enabled);
+    // The UTC time the recording started, taken from a standard IQ filename; METEOR HRPT uses it
+    // to date its scan lines and to pick the orbital elements closest to the pass.
+    void setMeteorRecordingStart(const QDateTime& utc) { meteorRecordingStart_ = utc; }
     void setSourceLabel(const QString& label) { sourceLabel_ = label; }
     // Which spacecraft the operator selected. The decoder needs it to place its
     // products under a per-spacecraft folder: a timestamp alone does not say
@@ -336,7 +339,8 @@ private:
     qint64 polarProgressMs_ = 0;
     double polarSnrY1_ = 0.0, polarSnrY2_ = 0.0;
     int polarPasses_ = 0;
-    std::size_t polarFramesBefore_ = 0;
+    QDateTime meteorRecordingStart_;
+    double meteorLastSyncMs_ = 0.0;
     void processGgakSamples(const std::vector<std::complex<float>>& iq);
     void resetGgak();
     void storeGgakFrame(const nadirstation::ggak::Frame& frame);

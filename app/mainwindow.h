@@ -1,5 +1,6 @@
 #pragma once
 #include <QMainWindow>
+#include <QMap>
 #include <QListWidget>
 #include <QTreeWidget>
 #include <QStackedWidget>
@@ -88,6 +89,7 @@ private slots:
     // service its name implies.
     void onFilePathEdited(const QString& path);
     QString selectSatelliteForFile(const QString& path);
+    void refreshSampleRates();
     void updateInputUi();
     void updateMetrics(float snr, float peak, float avg, double sr);
     void updateStatus(const QString& text);
@@ -203,6 +205,8 @@ private:
     QComboBox* satelliteSelector_ = nullptr;
     QDoubleSpinBox* gain_ = nullptr;
     QComboBox* sampleRate_ = nullptr;
+    QString rateSource_;                    // receiver id the sample-rate list was built for
+    QMap<QString, double> manualRates_;     // MS/s, remembered separately for each input
     QDoubleSpinBox* sampleRateManual_ = nullptr;   // MS/s, shown when "Manual" is chosen
     QComboBox* bandwidth_ = nullptr;
     QDoubleSpinBox* bandwidthManual_ = nullptr;   // MHz, shown when "Manual" is chosen

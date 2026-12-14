@@ -399,12 +399,21 @@ void processPolarSamples(const std::vector<std::complex<float>>& iq) {
         meteorDemod_.process(iq, soft, &cons);
         carrierOffsetHz_ = float(meteorDemod_.carrierOffsetHz());
         lockMeasure = float(meteorDemod_.lockMeasure());
-        // Soft bits on the real axis, spread vertically a little so the two clusters read as such.
-        for (std::size_t i = 0; i < cons.size(); ++i) cons[i].imag(0.15f * float(int(i % 7) - 3) / 3.0f);
         publishConstellation(cons);
-        for (auto& f : meteorDeframer_.feed(soft)) {
-            writeFrameArchive(QStringLiteral("meteor_hrpt_frames.bin"), f.data(), qsizetype(f.size()));
-            if (polarImager_) { msumr_.feedFrame(f.data(), *polarImager_); mtvza_.feedFrame(f.data(), msumr_.lastTime()); }
+        for (const auto& frame : meteorDeframer_.feed(soft)) {
+            meteorLastSyncMs_ = polarStreamMs_;
+            writeFrameArchive(QStringLiteral("meteor_hrpt_frames.bin"), frame.bytes.data(), qsizetype(frame.bytes.size()));
+            if (polarImager_) {
+                msumr_.feedFrame(frame, *polarImager_);
+                mtvza_.feedFrame(frame.bytes.data(), msumr_.lastTime());
+            }
+        }
+        // Reception may have started on noise or lost the pilot in a fade.
+        // Re-run acquisition without discarding the pass or its statistics.
+        if (!meteorDeframer_.locked() && polarStreamMs_ - meteorLastSyncMs_ > 1200.0) {
+            meteorDemod_.reacquire();
+            meteorDeframer_.discardPending();
+            meteorLastSyncMs_ = polarStreamMs_;
         }
         good = meteorDeframer_.frames() - meteorDeframer_.flywheelFrames();
         sync = meteorDeframer_.frames();
@@ -480,6 +489,7 @@ void processPolarSamples(const std::vector<std::complex<float>>& iq) {
     nadir::dsp::QpskDemod metopDemod_;
     nadirstation::gk2a::HritDecoder metopDecoder_;
     double polarStreamMs_ = 0.0;
+    double meteorLastSyncMs_ = 0.0;
     double polarLastLineMs_ = 0.0;
     int polarLinesSeen_ = 0;
     qint64 polarPreviewMs_ = 0;

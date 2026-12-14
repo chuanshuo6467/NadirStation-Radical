@@ -181,10 +181,6 @@ QWidget* MainWindow::makeControlPanel() {
     });
 
     sampleRate_ = new QComboBox;
-    sampleRate_->addItems({"6.000 MS/s", "5.000 MS/s", "4.000 MS/s", "3.000 MS/s", "2.500 MS/s", "2.400 MS/s", "2.000 MS/s", "8.000 MS/s", "10.000 MS/s", "3.200 MS/s"});
-    sampleRate_->addItem(nadir::tr_("Manual…"), -1);
-    // 2.500 MS/s, the rate the bank holds a lock at (index four of the list above).
-    sampleRate_->setCurrentIndex(4);
     sampleRateManual_ = new QDoubleSpinBox;
     sampleRateManual_->setRange(0.1, 61.44);
     sampleRateManual_->setDecimals(3);
@@ -210,6 +206,9 @@ QWidget* MainWindow::makeControlPanel() {
     };
     connect(sampleRate_, QOverload<int>::of(&QComboBox::currentIndexChanged), this, syncSampleRateBox);
     connect(sampleRateManual_, QOverload<double>::of(&QDoubleSpinBox::valueChanged), this, syncSampleRateBox);
+    // The list is built from whatever receiver is selected: a driver only offers the rates it can
+    // actually deliver (the panel used to carry one fixed list of ten for every device).
+    refreshSampleRates();
     tuneForm.row(nadir::tr_("Sample rate"), sampleRateRow);
 
     bandwidth_ = new QComboBox;

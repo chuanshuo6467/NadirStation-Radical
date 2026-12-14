@@ -219,6 +219,13 @@ The same reasoning sets the rest of the floor: four cores without AVX2 and no GP
    `bits.pack` + `frames.cadu` + `crc.verify` on a chain instead of a 499-line page.
    *B210 done (`plugins/sdr/sdr_uhd.cpp`, UHD's C API resolved at run time so the build needs no
    headers); CADU still a page upstream, not yet stages here.*
+   *2.2.2 synced: METEOR HRPT's receiver rewritten upstream (new carrier loop, fractional-delay
+   Manchester filter, early/late clock recovery, soft marker correlation, carrier re-acquisition
+   after a sustained lock loss), MSU-MR keeps all six channels and gains despeckled IR108 /
+   RGB 221 display products and `MSUMR_LineQuality.csv`, sample-rate presets follow the selected
+   receiver with per-input manual rates remembered for the session, and file replay reads the UTC
+   start from a `yyyy-MM-dd_HH-mm-ss` name to date METEOR lines and pick the nearest TLE.
+   `polarhrpt.{h,cpp}` replaced wholesale; the rest merged by hunk.*
 2. The graph runner: ports on stages, typed pins, lockstep scheduling, the sync node, a v1→v2
    conversion. Headless first -- a graph is a JSON file, so it runs before any canvas exists.
 3. SIMD dispatch, one kernel family at a time (FIR and the mixer first, they are the hot ones;

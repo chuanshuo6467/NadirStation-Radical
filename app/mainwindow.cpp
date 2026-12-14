@@ -9,13 +9,14 @@
 #include "decoderpage.h"
 #include "fy4page.h"
 #include <QApplication>
+#include <QTimeZone>
 #include <QStandardItemModel>
 #include <utility>
 
 std::function<void(const QString&, double)> MainWindow::startupProgress;
 
 MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
-    setWindowTitle(nadir::tr_("NADIR STATION"));
+    setWindowTitle(QStringLiteral("%1 %2").arg(nadir::tr_("NADIR STATION"), QCoreApplication::applicationVersion()));
     resize(1440, 900);
     setMinimumSize(1280, 760);
 
@@ -485,48 +486,24 @@ void MainWindow::applySatelliteSelection() {
         else
             configureDecoder();
     }
-    // The two services need different demodulator settings, so the control panel is biased
-    // towards the right ones rather than left at whatever the previous spacecraft needed.
-    // The RF bandwidth box belongs to the user: it starts on None and a satellite choice no longer moves it.
-    const auto setBandwidthPreset = [](int hz) { (void)hz; };
-    if(satelliteId==12) {
-        if(sampleRate_)sampleRate_->setCurrentText(nadir::tr_("6.000 MS/s"));
-        setBandwidthPreset(5200000);
-        // NMSC HRIT Mission Specification, Table 9.1: root-raised cosine, roll-off 0.5.
-    }
-    if(satelliteId==13) {
-        // The signal occupies 3.17 MHz (2.111 Msym/s, roll-off 0.5): 3 MS/s keeps all but the faint outer
-        // roll-off and stays clear of FY-2 at 1687.5 MHz.
-        if(sampleRate_)sampleRate_->setCurrentText(nadir::tr_("3.000 MS/s"));
-        setBandwidthPreset(5200000);
-    }
-    if (satelliteId == 10 || satelliteId == 11) {
-        setBandwidthPreset(1000000);
-    }
-    if (satelliteId == 19 || satelliteId == 20) {
-        // 4.3 MSym/s x 1.35 = 5.8 MHz, 5.7 MSym/s x 1.35 = 7.7 MHz: 8 MS/s holds either.
-        if (sampleRate_) sampleRate_->setCurrentText(nadir::tr_("8.000 MS/s"));
-    }
-    if (satelliteId == 21) {
-        // 6 MSym/s x 1.35 = 8.1 MHz: 10 MS/s.
-        if (sampleRate_) sampleRate_->setCurrentText(nadir::tr_("10.000 MS/s"));
-    }
-    if (satelliteId == 16) {
-        // 2.33 Msym/s with roll-off 0.5 occupies 3.5 MHz, and the Doppler moves it +-40 kHz.
-        if (sampleRate_) sampleRate_->setCurrentText(nadir::tr_("6.000 MS/s"));
-        setBandwidthPreset(5200000);
-    }
-    if ((satelliteId == 22 || satelliteId == 23) && sampleRate_)
-        sampleRate_->setCurrentText(nadir::tr_("2.000 MS/s"));
-    if (satelliteId == 17) {
-        // Manchester at 665.4 kbit/s puts its energy within about +-1.3 MHz of the carrier.
-        if (sampleRate_) sampleRate_->setCurrentText(nadir::tr_("3.000 MS/s"));
-        setBandwidthPreset(5200000);
-    }
-    if (satelliteId == 14 || satelliteId == 15) {
-        // LRIT occupies 0.44 MHz, HRIT 1.55 MHz; 3 MS/s holds either with room for the carrier offset.
-        if (sampleRate_) sampleRate_->setCurrentText(nadir::tr_("3.000 MS/s"));
-        setBandwidthPreset(satelliteId == 15 ? 5200000 : 1000000);
+    // The sample rate belongs to the spacecraft, so it moves with the selection -- unless the
+    // operator chose "Manual…", which is their own number and is left alone. Rates match on item
+    // data (kS/s), not on the display text, so one receiver's list can differ from another's.
+    if (sampleRate_ && sampleRate_->currentData().toInt() != -1 && activeSourceId_.isEmpty()) {
+        int rateKHz = 0;
+        switch (satelliteId) {
+        case 12: case 16: case 24: rateKHz = 6000; break;
+        case 13: case 14: case 15: case 17: rateKHz = 3000; break;
+        case 19: case 20: rateKHz = 8000; break;
+        case 21: rateKHz = 10000; break;
+        case 22: case 23: rateKHz = 2000; break;
+        default: break;
+        }
+        // An RTL-SDR stops at 3.2 MS/s: 2.4 for the wide links, 2.048 for the 2 MS/s ones.
+        if (currentSourceId() == QLatin1String("rtlsdr") && rateKHz)
+            rateKHz = satelliteId == 12 ? 3200 : rateKHz <= 2000 ? 2048 : 2400;
+        const int index = sampleRate_->findData(rateKHz);
+        if (index >= 0) sampleRate_->setCurrentIndex(index);
     }
 
     // Demodulator defaults for the service, applied on every satellite change; both boxes accept a
@@ -904,7 +881,63 @@ bool MainWindow::isFileSource() const {
     return nadir::PluginRegistry::instance().receiverInfo(currentSourceId()).caps.file;
 }
 
+void MainWindow::refreshSampleRates() {
+    if (!sampleRate_ || !inputSource_) return;
+    const QString source = currentSourceId();
+    if (source == rateSource_ && sampleRate_->count() > 0) return;
+    if (!rateSource_.isEmpty()) {
+        // What was typed for the input we are leaving stays with that input.
+        if (sampleRate_->currentData().toInt() == -1) manualRates_.insert(rateSource_, sampleRateManual_->value());
+        else manualRates_.remove(rateSource_);
+    }
+    rateSource_ = source;
+
+    // Rates are integer kS/s; the item data carries the number so the display text is never parsed.
+    QList<int> rates;
+    int defaultRate = 2500;
+    if (source == QLatin1String("rtlsdr")) {
+        rates = {250, 1024, 1536, 1792, 1920, 2048, 2160, 2400, 2560, 2880, 3200};
+        defaultRate = 2400;
+    } else if (source == QLatin1String("hackrf")) {
+        for (int k = 2000; k <= 20000; k += 1000) rates << k;
+        defaultRate = 3000;
+    } else if (source == QLatin1String("pluto") || source == QLatin1String("pluto-usb")) {
+        for (int k = 1000; k <= 20000; k += 500) rates << k;
+        rates << 2400 << 3200;
+    } else if (source == QLatin1String("b210")) {
+        // Common single-channel requests; UHD reports the negotiated rate.
+        rates = {200, 250, 500, 1000, 1500, 1920, 2000, 2400, 2500, 3000, 3200, 3840,
+                 4000, 5000, 6000, 7680, 8000, 10000, 12000, 15360, 16000, 20000,
+                 25000, 30720, 40000, 50000, 56000, 61440};
+    } else {
+        rates = {250, 500, 1000, 1024, 1500, 1536, 2000, 2048, 2400, 2500, 2560, 3000,
+                 3200, 4000, 5000, 6000, 8000, 10000, 10500, 12000, 15360, 20000, 30720, 61440};
+    }
+    // A driver that declares its ceiling is not offered rates it would refuse anyway.
+    const auto info = nadir::PluginRegistry::instance().receiverInfo(source);
+    if (info.caps.maxSampleRate > 0.0) {
+        const int ceiling = int(info.caps.maxSampleRate / 1000.0);
+        QList<int> kept;
+        for (int k : rates) if (k <= ceiling) kept << k;
+        if (!kept.isEmpty()) rates = kept;
+    }
+    std::sort(rates.begin(), rates.end());
+    {
+        const QSignalBlocker block(sampleRate_);
+        sampleRate_->clear();
+        for (int k : rates)
+            sampleRate_->addItem(QStringLiteral("%1 MS/s").arg(k / 1000.0, 0, 'f', 3), k);
+        sampleRate_->addItem(nadir::tr_("Manual…"), -1);
+        sampleRate_->setCurrentIndex(-1);
+    }
+    const bool manual = manualRates_.contains(source);
+    sampleRateManual_->setValue(manualRates_.value(source, defaultRate / 1000.0));
+    const int want = sampleRate_->findData(manual ? -1 : defaultRate);
+    sampleRate_->setCurrentIndex(want >= 0 ? want : sampleRate_->findData(-1));
+}
+
 void MainWindow::applySourceSelection() {
+    refreshSampleRates();
     if (receiverOptions_) receiverOptions_->setReceiver(currentSourceId());
     ensureReceiver();
     updateInputUi();
@@ -919,6 +952,11 @@ void MainWindow::startFileInput() {
                              nadir::tr_("Choose a valid baseband file first (WAV / cs16 / cs8 / cu8)."));
         return;
     }
+    // A standard recording name carries the UTC start ("2026-11-03_04-54-04"). METEOR HRPT uses it
+    // to date its scan lines and to pick the orbital elements nearest to the pass; other links ignore it.
+    QDateTime recordingStart = QDateTime::fromString(QFileInfo(path).fileName().left(19),
+                                                     QStringLiteral("yyyy-MM-dd_HH-mm-ss"));
+    if (recordingStart.isValid()) recordingStart.setTimeZone(QTimeZone::utc());
     if (decoder_) decoder_->setIngressBackpressureEnabled(true);
     receiver_->setDcBlocking(dcBlocking_ && dcBlocking_->isChecked());
     // A raw I/Q file carries no rate of its own unless a sidecar or its name says so; the Sample
@@ -937,11 +975,13 @@ void MainWindow::startFileInput() {
     }
     const double fileRate = receiver_->sampleRate();
     if (decoderThread_ && decoderThread_->isRunning()) {
-        QMetaObject::invokeMethod(decoder_.get(), [this, fileRate] {
+        QMetaObject::invokeMethod(decoder_.get(), [this, fileRate, recordingStart] {
+            decoder_->setMeteorRecordingStart(recordingStart);
             decoder_->setSampleRate(fileRate);
             nadirstation::log::write(nadir::tr_("WAV decoder sample rate armed before playback: %1").arg(fileRate, 0, 'f', 0));
         }, Qt::BlockingQueuedConnection);
     } else if (decoder_) {
+        decoder_->setMeteorRecordingStart(recordingStart);
         decoder_->setSampleRate(fileRate);
     }
     if (decoder_ && !decoder_->enabled()) {
@@ -1160,8 +1200,9 @@ void MainWindow::finishRx(bool inputFinished) {
     const bool quitAfterDecode = source == QStringLiteral("file") && inputFinished && diagnosticWavMode_;
     if (decoder_) {
         if (selectedSatelliteName_ == nadir::tr_("GK-2A HRIT")) hritShowOnFinalize_ = true;
-        QMetaObject::invokeMethod(decoder_.get(), [this, quitAfterDecode] {
+        QMetaObject::invokeMethod(decoder_.get(), [this, quitAfterDecode, source] {
             decoder_->setEnabled(false);
+            if (source == QStringLiteral("file")) decoder_->setMeteorRecordingStart({});
             if (quitAfterDecode) {
                 nadirstation::log::write(nadir::tr_("Diagnostic WAV decode finalized; closing runner."));
                 QMetaObject::invokeMethod(this, [] { QCoreApplication::quit(); }, Qt::QueuedConnection);
