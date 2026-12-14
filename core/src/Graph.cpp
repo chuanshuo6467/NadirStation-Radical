@@ -95,6 +95,11 @@ std::optional<GraphDocument> GraphDocument::fromJson(const QByteArray& json, con
     graph.matchSatellite = match.value(QStringLiteral("satellite")).toString();
     graph.matchSymbolRate = match.value(QStringLiteral("symbolRate")).toDouble(0.0);
 
+    // Run properties. Kept at the top level rather than under a "run" object because both are one
+    // number and a document that states them should read as plainly as it writes them.
+    graph.threads = qMax(0, root.value(QStringLiteral("threads")).toInt(0));
+    graph.edgeDepth = qMax(1, root.value(QStringLiteral("edgeDepth")).toInt(2));
+
     const auto nodesValue = root.value(QStringLiteral("nodes"));
     const auto stagesValue = root.value(QStringLiteral("stages"));
     if (nodesValue.isArray() && !nodesValue.toArray().isEmpty()) {
@@ -223,6 +228,10 @@ QJsonObject GraphDocument::toJson() const {
         if (matchSymbolRate > 0.0) match.insert(QStringLiteral("symbolRate"), matchSymbolRate);
         root.insert(QStringLiteral("match"), match);
     }
+    // Only written when the document asks for something other than the default, so saving a file
+    // from the canvas does not add a line that says "one thread" to every chain.
+    if (threads > 0) root.insert(QStringLiteral("threads"), threads);
+    if (edgeDepth != 2) root.insert(QStringLiteral("edgeDepth"), edgeDepth);
     QJsonArray nodeArray;
     for (const auto& node : nodes) {
         QJsonObject o;

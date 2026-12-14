@@ -250,6 +250,13 @@ add_executable(NadirStation_ChainGraph tools/chain_graph.cpp)
 target_link_libraries(NadirStation_ChainGraph PRIVATE nadir_core Qt6::Widgets)
 add_dependencies(NadirStation_ChainGraph dsp_stages nadir_pipelines)
 
+# A graph through the scheduler, timed: one worker against several on the same blocks, with the
+# hashes compared so the number is about the same work. The speed-up is the only thing that says
+# whether the runner earns its locks.
+add_executable(NadirStation_ChainBench tools/chain_bench.cpp)
+target_link_libraries(NadirStation_ChainBench PRIVATE nadir_core Qt6::Core)
+add_dependencies(NadirStation_ChainBench dsp_stages)
+
 # The GPU path, measured: loads the backend plugin, checks the kernel against the scalar reference
 # and reports what it costs per sample. Present only when the backend was built, because a probe for
 # an absent thing would be a probe that always fails.

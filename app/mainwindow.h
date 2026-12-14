@@ -55,6 +55,8 @@ public:
     void selectSatelliteByName(const QString& name);
     // Runs the pipeline or JSON chain with this id instead of the one the satellite would choose.
     void setPipelineOverride(const QString& id);
+    // Workers a JSON chain may use (command line: --threads N). 0 leaves it to the document.
+    void setChainThreads(int threads);
     // Shows the page with this name -- processing, image, add, system, telemetry, settings. Used by
     // --page so a page can be opened without driving the interface, which the tabs do not allow.
     void showPageByName(const QString& name);

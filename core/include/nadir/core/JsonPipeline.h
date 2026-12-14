@@ -33,6 +33,7 @@
 #include <QString>
 #include <QStringList>
 #include <QVector>
+#include <memory>
 #include <optional>
 #include <vector>
 
@@ -70,6 +71,9 @@ NADIR_CORE_API QVector<JsonPipelineSpec> loadJsonPipelines(const QString& direct
 class NADIR_CORE_API JsonPipeline final : public nadir::sdk::IPipeline {
 public:
     explicit JsonPipeline(JsonPipelineSpec spec);
+    // Out of line: the runner is only defined in the .cpp, and a chain's workers have to be joined
+    // before its stages are destroyed.
+    ~JsonPipeline() override;
 
     QString id() const override { return spec_.id; }
     QString linkName() const override { return spec_.name; }
@@ -98,6 +102,12 @@ private:
         quint64 produced = 0;  // elements in the last output
     };
 
+    // The dataflow runner, used when the chain asks for more than one worker. It owns the edges'
+    // queues and a thread per worker; the nodes themselves and the order stay here, because the
+    // contract (one call per node per block index, inputs first) is the pipeline's and must hold
+    // in both paths. Defined in the .cpp: an internal mechanism, not part of the header's promise.
+    class Runner;
+
     // Builds the nodes, checks the wiring (kinds, ports, missing stages) and computes the order.
     // Every problem is reported through the host and leaves the pipeline unbuilt.
     void buildGraph();
@@ -106,6 +116,11 @@ private:
     bool topologicalOrder(QVector<int>* sequence, QString* error) const;
     int indexOf(const QString& nodeId) const;
 
+    // One block through the graph, in topological order, on this thread. The path a chain takes
+    // when it asks for nothing: unchanged from before the runner existed, so a report that says
+    // "one thread" still measures what it measured.
+    void processSerial(const nadir::sdk::SampleBlockPtr& block);
+
     JsonPipelineSpec spec_;
     nadir::sdk::IHost* host_ = nullptr;
     nadir::sdk::SessionConfig config_;
@@ -113,6 +128,9 @@ private:
     QVector<int> order_;             // indices into nodes_, in execution order
     nadir::sdk::Buffer source_;      // what the source node reads: the incoming block
     nadir::sdk::Buffer merged_;      // scratch for a node with more than one input
+    std::unique_ptr<Runner> runner_; // non-null when threads_ > 1
+    int threads_ = 1;
+    int edgeDepth_ = 2;
     bool built_ = false;
     bool started_ = false;
     quint64 blocks_ = 0;

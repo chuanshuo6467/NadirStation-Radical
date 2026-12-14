@@ -92,9 +92,24 @@ Two kinds, and they are different problems:
   runner needed.
 - **Between stages**: node 3 on block *k* while node 2 works on *k+1*. Every stage stays serial
   internally and still sees its blocks in order, so this is legal even for Gardner and Costas -- and
-  at 300 MS/s it is where most of the remaining gain is. It needs an edge depth of 2-4; today's runner
-  holds exactly two buffers and swaps them, which caps it at one node at a time. `--threads N`,
-  default `min(4, cores-1)`.
+  at 300 MS/s it is where most of the remaining gain is. It needs an edge depth of 2-4, which is what
+  `"edgeDepth"` is; `--threads N` turns the runner on. Both are off unless asked, so a plain run is
+  the loop it always was.
+
+Both kinds are built (`core/src/JsonPipeline.cpp`, the `Runner` class) and measured on two equal
+branches, 24 blocks of 262144 samples at depth 2 (Ryzen 7 8700G, `NadirStation_ChainBench`):
+
+```
+  threads=1   13.01 ms/block   20.2 MS/s   (baseline)
+  threads=2    7.93 ms/block   33.1 MS/s   1.64x
+  threads=4    5.16 ms/block   50.8 MS/s   2.52x
+```
+
+The 4-worker number is above the 2x two branches alone would give, because the overlap is in both
+directions -- the two filters beside each other and the AGC of *k+1* beside the slicers of *k*. Same
+hashes node for node against one worker, which is the test that keeps "faster" from meaning "different
+answer"; a chain of one expensive node gains nothing, which is why it is a field and not a default.
+Not built: the memory budget printed before the run, and a settings-page control for the count.
 - **Inside a stage, over one block**: only where the stage is block-independent and says so in its
   declaration. A feedback loop tiled across samples produces a different answer, so it stays serial
   and the runner does not guess.
@@ -178,10 +193,11 @@ The same reasoning sets the rest of the floor: four cores without AVX2 and no GP
 2. The graph runner: ports on stages, typed pins, lockstep scheduling, the sync node, a v1→v2
    conversion. Headless first -- a graph is a JSON file, so it runs before any canvas exists.
 3. SIMD dispatch, one kernel family at a time (FIR and the mixer first, they are the hot ones;
-   Viterbi after, because at 300 Mbit/s it stops being a rounding question).
+   Viterbi after, because at 300 Mbit/s it stops being a rounding question). *FIR done: 6.26x.*
 4. Threads: branches in parallel and edge depth for cross-block pipelining, both read off the graph.
+   *Done behind `threads`/`edgeDepth`: 2.52x on two branches, same hashes.*
 5. Vulkan backend for the front-end segment, measured against the CPU path on the same recording and
-   on the same card.
+   on the same card. *One kernel and one stage done (10x on a 64k block); the segment split is not.*
 6. The canvas and `IUiPlugin`: palette, typed pins, wire inspector, breakpoints, live badges, and the
    four drawing views behind `IUiPlugin`.
 

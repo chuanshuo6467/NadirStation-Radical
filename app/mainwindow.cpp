@@ -710,6 +710,15 @@ void MainWindow::setPipelineOverride(const QString& id) {
     nadirstation::log::write(nadir::tr_("Pipeline forced from the command line: %1").arg(id));
 }
 
+void MainWindow::setChainThreads(int threads) {
+    if (!decoder_ || threads <= 0) return;
+    // Same path as the pipeline override: the decoder builds its chain on its own thread, so the
+    // setting is handed over queued rather than written from here.
+    QMetaObject::invokeMethod(decoder_.get(), [this, threads] { decoder_->setChainThreads(threads); },
+                              Qt::QueuedConnection);
+    nadirstation::log::write(QStringLiteral("Chain workers from the command line: %1").arg(threads));
+}
+
 void MainWindow::setGlobeLead(int steps) {
     if (globePage_) globePage_->setLead(steps);
 }

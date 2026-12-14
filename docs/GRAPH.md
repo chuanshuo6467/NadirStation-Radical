@@ -111,15 +111,37 @@ One document, two views. The graph is the document; the linear list is what it d
 
 Two modes, one document, identical output:
 
-- **`lockstep`** (default, and what the tests compare against): topological order, one edge buffer of
-  depth 1, each node called once per *k*. Bounded memory, easy to reason about, runs the camera-ready
-  numbers.
-- **`pipelined`**: depth 2-4 per edge; a node runs when its inputs have data and its output edge has
-  room, so node *i* works on block *k-1* while node *i+1* works on *k*. Same result, by the lockstep
-  rule above -- a node still sees its blocks in order. This is where the 2x comes from at 300 MS/s.
+- **One worker** (`"threads": 1`, the default and what the tests compare against): topological
+  order, one block in the graph at a time, each node called once per *k* on the calling thread.
+  Bounded memory by construction, and lower latency: a block is finished when `process()` returns.
+- **Several workers** (`"threads": N`, or `--threads N`; `"edgeDepth": D`): a node runs when every
+  input wire holds its block and every output wire has room, so an independent branch runs beside
+  it and a fast node moves ahead to *k+1*. Same result, by the lockstep rule above -- a node still
+  sees its blocks in order, which is what makes the two paths comparable and is a test rather than
+  an assertion (`tests/graph.cpp`: four workers against one, node for node, same hashes).
 
-The budget is computed from the document, not discovered at 90%: `edges x depth x block bytes`, plus
-per-node state, printed before the run, refused with a number when it does not fit.
+`edgeDepth` is the memory ceiling as well as the pipeline depth: at most *D* blocks sit on one wire,
+so the buffering is `wires x depth x block bytes` whatever the machine. Backpressure moves upstream
+instead of being handled inside a copy -- a worker never blocks holding the scheduler's mutex, and a
+stage that rejects a block drops it and stops the run with the node and the block index named,
+rather than deadlocking on a queue that will never fill.
+
+Measured on a Ryzen 7 8700G, two equal branches (`agc -> fir.rrc -> slicer`, twice), 24 blocks of
+262144 samples, depth 2 -- `NadirStation_ChainBench`:
+
+| workers | ms/block | MS/s | speed-up |
+|---|---|---|---|
+| 1 | 13.01 | 20.2 | -- |
+| 2 | 7.93 | 33.1 | 1.64x |
+| 4 | 5.16 | 50.8 | 2.52x |
+
+More than two branches' worth, because the overlap is both directions: the two filters run beside
+each other, and the AGC of block *k+1* runs while the slicers finish *k*. A linear chain gains less
+(only the second effect); a chain of one expensive node gains nothing, which is why this is a
+document field and not a default.
+
+Not printed yet: the `wires x depth x block bytes` budget before a run. The number is computed in
+the doc; the refusal is not built.
 
 ## Per-node numbers are the bench
 
@@ -142,11 +164,12 @@ Not the design -- the code, as of this writing:
 | Type checking along the wires | the executor | done at configure, in execution order, so a pass-through node propagates its input kind |
 | A cycle | the executor | refused, naming the nodes in it |
 | Per-node `ns`, `calls`, output size and an FNV hash | `describe()` | done -- the hash is what makes "two branches equal two runs" a test rather than a hope |
+| More than one worker, edges of depth 2-8 | `core/src/JsonPipeline.cpp` (`Runner`) | done; `threads`/`edgeDepth` in the document or `--threads N`; 2.52x on two branches, same hashes |
 | The canvas: draw, drag, wire, delete, add, save | `tools/chain_graph.cpp` | done |
 
-Not built yet, and for a stated reason each: `pipelined` mode (the edge buffers and the queue exist
-only as depth 1), threads, the memory budget printed before a run, grouping a selection, undo, and
-wire inspection. Those are listed in `REQUIREMENTS.md` as gaps rather than implied to work.
+Not built yet, and for a stated reason each: the memory budget printed before a run, a `--threads`
+value in the settings page (it is a command line and a document field today), grouping a selection,
+undo, and wire inspection. Those are listed in `REQUIREMENTS.md` as gaps rather than implied to work.
 
 ## The editor
 

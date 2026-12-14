@@ -328,6 +328,64 @@ int main(int argc, char** argv) {
         check(listReread->wires.size() == listSpec->graph.wires.size(), "and every implied wire");
     }
 
+    // 12. The scheduler is not part of the contract: the same document with four workers and a
+    // three-block edge has to produce the same bytes, node for node, as the in-order loop. If this
+    // fails, the difference is either a stage that is not reentrant across blocks or the runner
+    // giving a node a block out of order -- and both are the graph's problem, not a timing nuance.
+    auto threadedDoc = forkSpec->graph.toJson();
+    threadedDoc.insert(QStringLiteral("threads"), 4);
+    threadedDoc.insert(QStringLiteral("edgeDepth"), 3);
+    auto threadedSpec = nadir::JsonPipelineSpec::fromJson(QJsonDocument(threadedDoc).toJson(),
+                                                          QStringLiteral("fork-threads"), &error);
+    if (!threadedSpec) {
+        std::printf("the threaded fork document did not parse: %s\n", qUtf8Printable(error));
+        return 2;
+    }
+
+    TestHost serialHost;
+    nadir::JsonPipeline serial(*forkSpec);
+    serial.configure(&serialHost, nadir::sdk::SessionConfig{});
+    serial.start();
+    for (int i = 0; i < 3; ++i) serial.process(block);
+    serial.flush();
+
+    TestHost threadedHost;
+    nadir::JsonPipeline concurrently(*threadedSpec);
+    concurrently.configure(&threadedHost, nadir::sdk::SessionConfig{});
+    check(threadedHost.errors == 0, "a document asking for four workers configures");
+    concurrently.start();
+    for (int i = 0; i < 3; ++i) concurrently.process(block);
+    concurrently.flush();
+
+    const auto concurrent = concurrently.describe();
+    check(concurrent.value(QStringLiteral("threads")).toInt() == 4, "four workers were started");
+    check(concurrent.value(QStringLiteral("blocks")).toInt() == 3, "all three blocks reached the end");
+    bool sameHashes = true;
+    for (const auto& node : {QStringLiteral("agc"), QStringLiteral("timing"), QStringLiteral("carrier"),
+                             QStringLiteral("hard"), QStringLiteral("soft")}) {
+        const auto serialHash = hashOfNode(serial.describe(), node);
+        const auto threadedHash = hashOfNode(concurrent, node);
+        if (serialHash.isEmpty() || serialHash != threadedHash) {
+            sameHashes = false;
+            std::printf("      node %s differs: serial %s, threaded %s\n", qUtf8Printable(node),
+                        qUtf8Printable(serialHash), qUtf8Printable(threadedHash));
+        }
+    }
+    check(sameHashes, "four workers produce the same bytes as one, node for node");
+
+    // 13. The session can ask for workers too, which is how `--threads` reaches a document that
+    // says nothing about scheduling.
+    nadir::sdk::SessionConfig threadedSession;
+    threadedSession.chainThreads = 2;
+    TestHost sessionHost;
+    nadir::JsonPipeline fromSession(*forkSpec);
+    fromSession.configure(&sessionHost, threadedSession);
+    fromSession.start();
+    fromSession.process(block);
+    fromSession.flush();
+    check(fromSession.describe().value(QStringLiteral("threads")).toInt() == 2,
+          "a session that asks for two workers gets two");
+
     std::printf("\n%d check(s) failed\n", failures);
     return failures == 0 ? 0 : 1;
 }

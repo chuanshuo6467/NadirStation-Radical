@@ -84,6 +84,9 @@ public:
     // Runs one pipeline by id even if it would not be selected for this spacecraft (a JSON chain
     // being tried out, a recording measured through a different front end). Empty: normal choice.
     void setForcedPipeline(const QString& id) { forcedPipeline_ = id; pipelineDirty_ = true; }
+    // Workers a JSON chain may use, from `--threads`. 0 leaves it to the document (and to one
+    // thread when the document says nothing), which is what every build did before the runner.
+    void setChainThreads(int threads) { chainThreads_ = threads; pipelineDirty_ = true; }
     void setIngressBackpressureEnabled(bool enabled);
     void setSourceLabel(const QString& label) { sourceLabel_ = label; }
     // Which spacecraft the operator selected. The decoder needs it to place its
@@ -181,6 +184,7 @@ private:
     nadir::sdk::IPipeline* activePipeline() const;   // defined where JsonPipeline is complete
     std::atomic<bool> pipelineDirty_{true};
     QString forcedPipeline_;
+    int chainThreads_ = 0;
 
 
     void resetDecoderState();

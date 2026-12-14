@@ -41,6 +41,7 @@ void NadirStationDecoder::selectPipeline() {
     config.symbolRate = symbolRate_;
     config.rrcAlpha = rrcAlpha_;
     config.pllBandwidth = pllBandwidth_;
+    config.chainThreads = chainThreads_;
 
     auto& registry = nadir::PluginRegistry::instance();
 

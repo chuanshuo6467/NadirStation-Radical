@@ -137,6 +137,12 @@ struct SessionConfig {
     double symbolRate = 0.0;
     float rrcAlpha = 0.5f;
     float pllBandwidth = 0.02f;
+
+    // How many workers a graph runner may use. 0 means "the chain decides" -- a JSON document that
+    // states `threads` uses that, and everything else stays on one thread, which is today's
+    // behaviour and the reason a default run is unchanged. Appended after the fields that existed,
+    // so a plugin built against an older header reads the same offsets.
+    int chainThreads = 0;
 };
 
 // One entry for the satellite list, read from resources/satellites.json.

@@ -53,6 +53,13 @@ struct GraphDocument {
     QVector<GraphWire> wires;
     bool wasLinear = false;         // read from a `stages: []` document
 
+    // How many workers may run the graph at once, and how many blocks a fast node may stay ahead
+    // of a slow one. `threads == 0` means "whatever the session says" (1 unless asked); the
+    // document states it when a chain is known to have independent branches worth running beside
+    // each other, which is a property of the graph and not of the machine.
+    int threads = 0;
+    int edgeDepth = 2;
+
     // Reads either form. A `nodes` array is taken as written; a `stages` array is converted into the
     // equivalent linear graph, so a document written before this existed keeps working and the
     // runner has one code path. Every error is a sentence naming the node or the wire.

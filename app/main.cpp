@@ -356,6 +356,12 @@ int main(int argc, char** argv) {
     const int pipelineArg = args.indexOf(QStringLiteral("--pipeline"));
     if (pipelineArg >= 0 && pipelineArg + 1 < args.size())
         w.setPipelineOverride(args.at(pipelineArg + 1));
+    // Workers for a JSON chain. A graph with independent branches runs them beside each other and
+    // overlaps the next block; a linear chain gains less but still overlaps its nodes. Off unless
+    // asked, because the measurements that say what it buys are per chain.
+    const int threadsArg = args.indexOf(QStringLiteral("--threads"));
+    if (threadsArg >= 0 && threadsArg + 1 < args.size())
+        w.setChainThreads(args.at(threadsArg + 1).toInt());
     const int wavArg = args.indexOf(QStringLiteral("--decode-wav"));
     if (wavArg >= 0 && wavArg + 1 < args.size())
         w.runWavFileForDiagnosis(args.at(wavArg + 1), satArg < 0);   // an explicit --satellite wins

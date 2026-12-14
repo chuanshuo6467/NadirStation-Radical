@@ -453,10 +453,18 @@ Three different kinds of parallelism, and conflating them is how this gets slowe
 
 Requirements:
 
-- `--threads N`, default `min(4, cores-1)`; `perf/threads` setting and `NADIR_THREADS` override.
+- `--threads N`; `perf/threads` setting. **Built as opt-in, not as the default**: `N` workers run
+  the graph only when asked (`--threads`, or `"threads"` in the document); everything else is the
+  single-threaded loop, which is what every build before this did. The default flips when a real
+  chain on a real recording says what it buys -- `GRAPH.md` has the bench numbers for two branches
+  (2.52x on 4 workers), and a linear chain is the case that has not been measured yet.
 - **Results do not change with thread count.** Threading reorders work, never samples; the same
   recording must produce the same bytes as the single-threaded run. Anything else is a bug to fix,
-  not a tolerance to widen.
+  not a tolerance to widen. *Checked: `tests/graph.cpp` runs the fork document on four workers and
+  compares every node's output hash against one worker.*
+- **Still missing**: `NADIR_THREADS` override, a settings-page control, cancellation between blocks
+  (a stop waits for the pushed blocks to drain), a "consumer cannot keep up" status line (the queue
+  backpressures instead of reporting), and (3) tiling inside a stage.
 - **No mutable state at module scope.** Two instances of the same stage in one process must not see
   each other -- required by (1) and (2) above, and today each SDR plugin compiles its own `dsp.cpp`,
   so the FFT tables and windows live in module statics. Tables belong to the instance; a test runs two
