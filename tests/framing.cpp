@@ -252,6 +252,30 @@ void testDecimator() {
     const double stopPower = power(std::vector<std::complex<float>>(folded.iq.begin() + 200, folded.iq.end()));
     check(passPower > 0.5, "a tone inside the new band passes");
     check(stopPower < 0.02, "a tone that would alias is filtered before it is thrown away");
+
+    // The history is a ring rather than a shift register, and the only thing that can go wrong with
+    // a ring is the bookkeeping at a block boundary. So: the same samples through one block and
+    // through two must produce the same *bits*, not merely the same level. This is the property a
+    // streaming receiver depends on and the one a window position error shows up in first.
+    auto single = make(QStringLiteral("fir.decimate"),
+                       QJsonObject{{QStringLiteral("factor"), 4}, {QStringLiteral("tapsPerPhase"), 16}});
+    auto split = make(QStringLiteral("fir.decimate"),
+                      QJsonObject{{QStringLiteral("factor"), 4}, {QStringLiteral("tapsPerPhase"), 16}});
+    if (single && split) {
+        const auto noisy = tone(0.07, 8192);
+        Buffer whole;
+        single->process(iq(noisy), whole);
+        Buffer first;
+        Buffer second;
+        split->process(iq(std::vector<std::complex<float>>(noisy.begin(), noisy.begin() + 3000)), first);
+        split->process(iq(std::vector<std::complex<float>>(noisy.begin() + 3000, noisy.end())), second);
+        std::vector<std::complex<float>> joined = first.iq;
+        joined.insert(joined.end(), second.iq.begin(), second.iq.end());
+        check(joined.size() == whole.iq.size(), "two blocks produce the samples one block produces");
+        check(!whole.iq.empty()
+                  && std::memcmp(joined.data(), whole.iq.data(), whole.iq.size() * sizeof(whole.iq[0])) == 0,
+              "and the same bits: the history ring survives the block boundary");
+    }
 }
 
 }  // namespace

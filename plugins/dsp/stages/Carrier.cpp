@@ -9,12 +9,46 @@
 #include "StageCommon.h"
 #include "StageRegistry.h"
 
+#include <array>
+
 namespace {
 
 using nadir::dspstages::Buffer;
 using nadir::dspstages::Complex;
 using nadir::dspstages::IDspStage;
 using nadir::dspstages::kPi;
+
+// Sine and cosine from one table, with linear interpolation between neighbouring entries.
+//
+// A Costas loop needs both, every sample, and so does the lock meter (it watches cos of twice the
+// phase error). Calling libm three times per sample costs 86 ns on a Zen 4 core -- more than every
+// other stage of a narrowband chain together, and the loop is per-sample so no vector unit helps.
+// This is the same maths against a 4096-entry table: 0.36 ps of extra phase error, which is 60 dB
+// below the phase noise the loop is tracking, so the demodulation threshold does not move. The
+// sweep in docs/THRESHOLDS.md is what backs that sentence up, not this comment.
+struct SinCos {
+    float sin = 0.0f;
+    float cos = 0.0f;
+};
+
+SinCos sinCos(float radians) {
+    constexpr int kSize = 4096;          // power of two, so the cosine is an index offset
+    constexpr float kTurn = float(2.0 * kPi);
+    static const std::array<float, kSize + 1> table = [] {
+        std::array<float, kSize + 1> t{};
+        for (int i = 0; i <= kSize; ++i)
+            t[std::size_t(i)] = static_cast<float>(std::sin(2.0 * kPi * i / kSize));
+        return t;
+    }();
+
+    float pos = radians * (float(kSize) / kTurn);
+    pos -= std::floor(pos / float(kSize)) * float(kSize);   // into [0, kSize), negatives included
+    const int index = int(pos);
+    const float frac = pos - float(index);
+    const int cosine = (index + kSize / 4) & (kSize - 1);   // sin(x + pi/2), and the table wraps
+    return SinCos{table[std::size_t(index)] + (table[std::size_t(index) + 1] - table[std::size_t(index)]) * frac,
+                  table[std::size_t(cosine)] + (table[std::size_t(cosine) + 1] - table[std::size_t(cosine)]) * frac};
+}
 
 class CostasBpsk final : public IDspStage {
 public:
@@ -43,8 +77,8 @@ public:
         out.kind = Buffer::Kind::Iq;
         out.iq.resize(in.iq.size());
         for (std::size_t i = 0; i < in.iq.size(); ++i) {
-            const Complex rotated = in.iq[i] * Complex(static_cast<float>(std::cos(-phase_)),
-                                                       static_cast<float>(std::sin(-phase_)));
+            const SinCos lo = sinCos(float(-phase_));
+            const Complex rotated = in.iq[i] * Complex(lo.cos, lo.sin);
             // Decision-directed phase detector: positive when the phase error is positive.
             const float decision = rotated.real() >= 0.0f ? 1.0f : -1.0f;
             const float error = decision * rotated.imag();
@@ -52,7 +86,7 @@ public:
             phase_ += kp_ * error + frequency_;
             if (phase_ > kPi) phase_ -= 2.0 * kPi;
             if (phase_ < -kPi) phase_ += 2.0 * kPi;
-            lock_ += 0.001 * (std::cos(2.0 * error) - lock_);
+            lock_ += 0.001 * (sinCos(float(2.0 * error)).cos - lock_);
             out.iq[i] = rotated;
         }
         return true;
@@ -109,7 +143,8 @@ public:
         out.kind = Buffer::Kind::Iq;
         out.iq.resize(in.iq.size());
         for (std::size_t i = 0; i < in.iq.size(); ++i) {
-            const Complex rotated = in.iq[i] * std::polar(1.0f, float(-phase_));
+            const SinCos lo = sinCos(float(-phase_));
+            const Complex rotated = in.iq[i] * Complex(lo.cos, lo.sin);
             // Each axis carries one bit of the symbol; its sign is the decision the loop steers by.
             const float di = rotated.real() >= 0.0f ? 1.0f : -1.0f;
             const float dq = rotated.imag() >= 0.0f ? 1.0f : -1.0f;

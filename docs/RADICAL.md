@@ -83,6 +83,33 @@ non-fused arithmetic, and AVX2/AVX-512 differ by 2.3e-5 because they fuse -- whi
 is "bit-exact for integer kernels, declared tolerance for float" rather than a wish. Zen 4 is
 double-pumped and still reaches 6.3x, because the scalar path leaves a whole vector unit unused.
 
+### 2b. It was the loop, not the filter
+
+Once DPT moved to the FPGA the question stopped being "how do we reach 300 MS/s" and became "what
+does a narrowband chain cost". Measuring that answered itself: the carrier loop called `sin`, `cos`
+and `cos(2*error)` **per sample**, which is 86 ns on a Zen 4 core -- more than every filter in the
+chain together. A 4096-entry table with linear interpolation, two index reads and a multiply:
+
+| chain (24 blocks x 262144 samples, 1 worker) | before | after | |
+|---|---|---|---|
+| `costas.bpsk` -> `slicer.bits` | 30.0 ms/block | 4.86 ms/block | 6.2x |
+| `fir.decimate` -> `slicer.bits` | 18.7 ns/sample | 10.1 ns/sample | 1.85x |
+| `agc` + two `fir.rrc` + two slicers | 13.01 ms/block | 6.85 ms/block | 1.90x |
+
+The last row is mostly a different change: the FNV hash that `describe()` reports was being computed
+for every node on every block, 5.8 ms of a 13 ms block -- 45% of the run spent proving the run was
+right. It is now computed where it is read, on the last block, and the number is unchanged.
+
+Two things measured and *not* kept: an SSE reciprocal for the AGC's per-sample divide ran slower
+(64.2 against 58.8 ms) because moving between the vector and scalar domains costs more than the
+divide, and a block-rate AGC would have changed the loop's dynamics for a 6x gain on that one stage
+-- a trade that belongs to a threshold measurement, not to a speed pass.
+
+**Threshold.** The table's interpolated phase error is 3e-7 rad, and the claim that it cannot move
+the demodulation threshold was checked rather than argued: the same loop, one flag apart, on the
+same noise at 8/6/4/3/2/1 dB Es/N0, gave identical decision error counts at every point (`+0.0000`
+percentage points, down to the last symbol). `docs/THRESHOLDS.md` carries the table.
+
 ### 3. Threads
 
 Two kinds, and they are different problems:

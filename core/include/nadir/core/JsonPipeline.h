@@ -98,8 +98,6 @@ private:
         nadir::sdk::Buffer out;
         qint64 nanoseconds = 0;
         quint64 calls = 0;
-        quint64 hash = 0;      // FNV-1a of the last output, so two runs can be compared
-        quint64 produced = 0;  // elements in the last output
     };
 
     // The dataflow runner, used when the chain asks for more than one worker. It owns the edges'

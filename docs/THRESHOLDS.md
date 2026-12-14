@@ -154,3 +154,29 @@ The simulated MetOp AHRPT stream uses the downlink's 3/4 puncturing and inverted
 | -10.50 | 6.6% | 0.0% |
 | -11.00 | 1.6% | 0.0% |
 
+## The carrier loop's sine table
+
+`costas.bpsk` and `costas.qpsk` used to call `sin`, `cos` and `cos(2·error)` per sample -- 86 ns of
+a Zen 4 core, more than every filter in a narrowband chain together. They now read a 4096-entry
+table with linear interpolation (`plugins/dsp/stages/Carrier.cpp`). This section exists because a
+speed change next to a loop is exactly where a threshold quietly moves, so it was measured instead
+of argued.
+
+The same loop, one flag apart, on the same noise (constant phase offset plus a slow drift, 400000
+symbols, 4000 symbols skipped for acquisition), counting decisions against the symbols actually sent:
+
+| Es/N0 | libm | table | difference |
+|---|---|---|---|
+| 8.0 dB | 0.0199 % | 0.0199 % | +0.0000 pp |
+| 6.0 dB | 0.2427 % | 0.2427 % | +0.0000 pp |
+| 4.0 dB | 1.2659 % | 1.2659 % | +0.0000 pp |
+| 3.0 dB | 2.3046 % | 2.3046 % | +0.0000 pp |
+| 2.0 dB | 3.8260 % | 3.8260 % | +0.0000 pp |
+| 1.0 dB | 5.7402 % | 5.7402 % | +0.0000 pp |
+
+Identical counts, not merely close ones. The interpolated error is 3·10⁻⁷ rad, which is 60 dB below
+the phase noise the loop is tracking, so this is what the arithmetic predicts as well.
+
+The same table is *not* a claim about the AGC: a block-rate gain update was deliberately left out,
+because averaging the power over 16 samples changes the loop's dynamics and that would have to be
+re-measured here, not assumed.

@@ -209,6 +209,13 @@ public:
         workers_.clear();
     }
 
+    // The last block this node produced, for describe(). Shared, so the queue and the report look
+    // at the same buffer instead of the runner keeping a copy of it alive.
+    QSharedPointer<const nadir::sdk::Buffer> lastOutput(int node) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        return last_[std::size_t(node)];
+    }
+
     int threadCount() const { return int(workers_.size()); }
 
 private:
@@ -228,6 +235,7 @@ private:
         busy_.assign(count, false);
         next_.assign(count, 0);
         merge_.resize(count);
+        last_.resize(count);
 
         for (const auto& wire : pipeline_.spec_.graph.wires) {
             const int from = pipeline_.indexOf(wire.from);
@@ -288,6 +296,7 @@ private:
     std::vector<std::vector<int>> inEdges_;
     std::vector<std::vector<int>> outEdges_;
     std::vector<nadir::sdk::Buffer> merge_;   // per-node join scratch: a node is never run twice
+    std::vector<QSharedPointer<const nadir::sdk::Buffer>> last_;   // what describe() reports
     std::deque<nadir::sdk::SampleBlockPtr> sourceQueue_;
     std::vector<bool> busy_;
     std::vector<int> next_;                   // next block index each node still owes
@@ -378,9 +387,6 @@ void JsonPipeline::Runner::workerLoop() {
             const auto finished = std::chrono::steady_clock::now();
             nanoseconds = std::chrono::duration_cast<std::chrono::nanoseconds>(finished - started).count();
         }
-        const quint64 hash = ok ? hashOf(*out) : 0;
-        const quint64 produced = ok ? sizeOf(*out) : 0;
-
         lock.lock();
         busy_[index] = false;
         if (!ok) {
@@ -391,8 +397,7 @@ void JsonPipeline::Runner::workerLoop() {
         }
         entry.nanoseconds += nanoseconds;
         ++entry.calls;
-        entry.hash = hash;
-        entry.produced = produced;
+        last_[index] = out;
         for (int edge : outEdges_[index]) edges_[std::size_t(edge)].queue.push_back(out);
         ++next_[index];
         cv_.notify_all();
@@ -660,8 +665,6 @@ void JsonPipeline::reset() {
         node.stage->reset();
         node.nanoseconds = 0;
         node.calls = 0;
-        node.hash = 0;
-        node.produced = 0;
         node.out.clear();
     }
     source_.clear();
@@ -740,8 +743,6 @@ void JsonPipeline::processSerial(const nadir::sdk::SampleBlockPtr& block) {
                                   .arg(spec_.id, node.spec.id).arg(blocks_));
             return;
         }
-        node.hash = hashOf(node.out);
-        node.produced = sizeOf(node.out);
     }
 }
 
@@ -774,17 +775,31 @@ QJsonObject JsonPipeline::describe() const {
 
     // Per node: what it produced, how long it took, and a hash of the output. The timing is what
     // answers "why is this chain slow"; the hash is what lets two runs be compared without keeping
-    // the samples.
+    // the samples. The hash is computed here, on the last block only, rather than in the block loop:
+    // hashing every node's output every block cost 5.8 ms of a 13 ms block on the bench chain --
+    // 45% of the run spent proving the run was right, on a path that no result depends on.
     QJsonArray nodes;
     for (int index : order_) {
         const auto& node = nodes_[size_t(index)];
+        quint64 hash = 0;
+        quint64 produced = 0;
+        if (runner_) {
+            const auto last = runner_->lastOutput(index);
+            if (last) {
+                hash = hashOf(*last);
+                produced = sizeOf(*last);
+            }
+        } else if (!node.out.iq.empty() || !node.out.soft.empty() || !node.out.bytes.empty()) {
+            hash = hashOf(node.out);
+            produced = sizeOf(node.out);
+        }
         QJsonObject entry;
         entry.insert(QStringLiteral("id"), node.spec.id);
         entry.insert(QStringLiteral("stage"), node.spec.stage);
         entry.insert(QStringLiteral("calls"), static_cast<qint64>(node.calls));
         entry.insert(QStringLiteral("ns"), static_cast<qint64>(node.nanoseconds));
-        entry.insert(QStringLiteral("produced"), static_cast<qint64>(node.produced));
-        entry.insert(QStringLiteral("hash"), QString::number(node.hash, 16));
+        entry.insert(QStringLiteral("produced"), static_cast<qint64>(produced));
+        entry.insert(QStringLiteral("hash"), QString::number(hash, 16));
         nodes.append(entry);
     }
     o.insert(QStringLiteral("nodeOrder"), nodes);

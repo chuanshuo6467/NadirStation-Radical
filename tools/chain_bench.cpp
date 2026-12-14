@@ -84,6 +84,28 @@ const char* kChain = R"({
   ]
 })";
 
+// The decimator alone: the stage every chain that changes rate runs, and the one where the history
+// window used to be shifted by a memmove for every input sample.
+const char* kDecimateChain = R"({
+  "id": "bench-decimate",
+  "nodes": [
+    { "id": "decimate", "stage": "fir.decimate", "params": { "factor": 4, "tapsPerPhase": 16 } },
+    { "id": "hard", "stage": "slicer.bits" }
+  ],
+  "wires": [ { "from": "decimate", "to": "hard" } ]
+})";
+
+// The carrier loop alone, because it is where a narrowband chain spends most of its time: a BPSK
+// Costas followed by the slicer. Two nodes, so the block cost is the loop plus almost nothing.
+const char* kCarrierChain = R"({
+  "id": "bench-carrier",
+  "nodes": [
+    { "id": "carrier", "stage": "costas.bpsk" },
+    { "id": "hard", "stage": "slicer.bits" }
+  ],
+  "wires": [ { "from": "carrier", "to": "hard" } ]
+})";
+
 // BPSK at four samples per symbol with noise on it: a filter that reads zeros notices nothing, so
 // the samples have to be something.
 nadir::sdk::SampleBlockPtr makeBlock(std::size_t count, unsigned seed) {
@@ -171,11 +193,20 @@ int main(int argc, char** argv) {
     std::size_t samples = 262144;
     QList<int> threads{1, 2, 4};
     const auto args = app.arguments();
-    if (args.size() > 1) blockCount = std::max(1, args.at(1).toInt());
-    if (args.size() > 2) samples = std::size_t(std::max(1024, args.at(2).toInt()));
-    if (args.size() > 3) {
+    bool carrierChain = false;
+    bool decimateChain = false;
+    QStringList positional;
+    for (int i = 1; i < args.size(); ++i) {
+        const QString arg = args.at(i);
+        if (arg == QLatin1String("--carrier")) carrierChain = true;
+        else if (arg == QLatin1String("--decimate")) decimateChain = true;
+        else positional << arg;
+    }
+    if (positional.size() > 0) blockCount = std::max(1, positional.at(0).toInt());
+    if (positional.size() > 1) samples = std::size_t(std::max(1024, positional.at(1).toInt()));
+    if (positional.size() > 2) {
         threads.clear();
-        for (int i = 3; i < args.size(); ++i) threads.append(std::max(1, args.at(i).toInt()));
+        for (int i = 2; i < positional.size(); ++i) threads.append(std::max(1, positional.at(i).toInt()));
     }
 
     auto& registry = nadir::PluginRegistry::instance();
@@ -187,7 +218,8 @@ int main(int argc, char** argv) {
     }
 
     QString error;
-    auto spec = nadir::JsonPipelineSpec::fromJson(QByteArray(kChain), QStringLiteral("bench-fork"), &error);
+    const char* chain = decimateChain ? kDecimateChain : (carrierChain ? kCarrierChain : kChain);
+    auto spec = nadir::JsonPipelineSpec::fromJson(QByteArray(chain), QStringLiteral("bench"), &error);
     if (!spec) {
         std::printf("the built-in chain did not parse: %s\n", qUtf8Printable(error));
         return 2;
@@ -199,7 +231,9 @@ int main(int argc, char** argv) {
 
     const double megasamples = double(blockCount) * double(samples) / 1e6;
     const double mib = double(blockCount) * double(samples) * sizeof(std::complex<float>) / (1024.0 * 1024.0);
-    std::printf("chain: 5 nodes, two branches of equal cost (agc -> fir.rrc -> slicer, twice)\n");
+    std::printf("chain: %s\n", decimateChain ? "decimate: fir.decimate x4 -> slicer.bits"
+                                : carrierChain ? "carrier: costas.bpsk -> slicer.bits (the loop alone)"
+                                               : "fork: agc -> fir.rrc -> slicer, twice (two branches)");
     std::printf("load:  %d blocks x %zu samples = %.1f M samples (%.1f MiB), 4 samples per symbol\n\n",
                 blockCount, samples, double(blockCount) * double(samples) / 1e6, mib);
 
@@ -225,21 +259,21 @@ int main(int argc, char** argv) {
 
         // Same bytes or the timing is not about the same work.
         bool same = true;
-        for (const auto& node : {QStringLiteral("agc"), QStringLiteral("filter-a"), QStringLiteral("filter-b"),
-                                 QStringLiteral("hard"), QStringLiteral("soft")}) {
-            if (hashOfNode(baselineDoc, node) != hashOfNode(run.described, node)) same = false;
+        QString line;
+        for (const auto& value : run.described.value(QStringLiteral("nodeOrder")).toArray()) {
+            const auto entry = value.toObject();
+            const auto id = entry.value(QStringLiteral("id")).toString();
+            if (hashOfNode(baselineDoc, id) != hashOfNode(run.described, id)) same = false;
+            line += QStringLiteral("%1 %2 ms  ").arg(id).arg(msOf(run.described, id), 0, 'f', 1);
         }
         if (!same) std::printf("      !! a node produced different bytes than the baseline\n");
-        std::printf("      whole run: agc %.1f ms, each filter %.1f ms, each slicer %.1f ms\n",
-                    msOf(run.described, QStringLiteral("agc")),
-                    msOf(run.described, QStringLiteral("filter-a")),
-                    msOf(run.described, QStringLiteral("hard")));
+        std::printf("      whole run: %s\n", qUtf8Printable(line));
     }
 
     // The branch cost is the thing the scheduler can overlap, so it is stated rather than left to be
     // inferred from the per-node line above.
     std::printf("\n");
-    if (!baselineDoc.isEmpty()) {
+    if (!carrierChain && !decimateChain && !baselineDoc.isEmpty()) {
         const double perBlock = double(blockCount);
         const double branch = (msOf(baselineDoc, QStringLiteral("filter-a"))
                                + msOf(baselineDoc, QStringLiteral("hard"))) / perBlock;

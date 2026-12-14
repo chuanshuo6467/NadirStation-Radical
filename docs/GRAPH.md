@@ -163,7 +163,7 @@ Not the design -- the code, as of this writing:
 | A fan-in | `blocks.sync` | done; the runner concatenates in `toPort` order and the node hands it on |
 | Type checking along the wires | the executor | done at configure, in execution order, so a pass-through node propagates its input kind |
 | A cycle | the executor | refused, naming the nodes in it |
-| Per-node `ns`, `calls`, output size and an FNV hash | `describe()` | done -- the hash is what makes "two branches equal two runs" a test rather than a hope |
+| Per-node `ns`, `calls`, output size and an FNV hash | `describe()` | done -- the hash is what makes "two branches equal two runs" a test rather than a hope, and it is computed when the report is read, on the last block, not once per node per block |
 | More than one worker, edges of depth 2-8 | `core/src/JsonPipeline.cpp` (`Runner`) | done; `threads`/`edgeDepth` in the document or `--threads N`; 2.52x on two branches, same hashes |
 | The canvas: draw, drag, wire, delete, add, save | `tools/chain_graph.cpp` | done |
 
