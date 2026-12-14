@@ -4,9 +4,12 @@ nadir_add_plugin(sdr_pluto WITH_DSP CAPABILITIES devices SOURCES sdr_pluto.cpp d
 nadir_add_plugin(sdr_rtlsdr WITH_DSP CAPABILITIES devices SOURCES sdr_rtlsdr.cpp drivers/rtlsdrreceiver.cpp)
 nadir_add_plugin(sdr_hackrf WITH_DSP CAPABILITIES devices SOURCES sdr_hackrf.cpp drivers/hackrfreceiver.cpp)
 nadir_add_plugin(sdr_satdump WITH_DSP CAPABILITIES devices network SOURCES sdr_satdump.cpp drivers/satdumpreceiver.cpp)
+# UHD is loaded at run time, so this builds everywhere and reports a missing runtime when a
+# board is asked for -- the same arrangement as the Vulkan backend.
+nadir_add_plugin(sdr_uhd WITH_DSP CAPABILITIES devices SOURCES sdr_uhd.cpp drivers/uhdreceiver.cpp)
 nadir_add_plugin(sdr_file WITH_DSP CAPABILITIES files:read SOURCES sdr_file.cpp drivers/wavreceiver.cpp)
 
-foreach(_receiver sdr_pluto sdr_rtlsdr sdr_hackrf sdr_satdump sdr_file)
+foreach(_receiver sdr_pluto sdr_rtlsdr sdr_hackrf sdr_satdump sdr_file sdr_uhd)
     target_include_directories(${_receiver} PRIVATE
         ${NADIR_APP_INCLUDE_DIRS}
         "${PROJECT_SOURCE_DIR}/core/include")
@@ -16,7 +19,7 @@ target_link_libraries(sdr_satdump PRIVATE Qt6::Network)
 # Reading a recording and writing the log are core services, not driver code. On Linux an
 # unresolved symbol in a module is tolerated and resolves against the executable at load time; on
 # Windows the linker refuses it, and relying on the host's exports was wrong either way.
-foreach(_receiver sdr_pluto sdr_rtlsdr sdr_hackrf sdr_satdump sdr_file)
+foreach(_receiver sdr_pluto sdr_rtlsdr sdr_hackrf sdr_satdump sdr_file sdr_uhd)
     target_link_libraries(${_receiver} PRIVATE nadir_core)
 endforeach()
 

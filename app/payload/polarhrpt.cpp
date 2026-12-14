@@ -324,19 +324,19 @@ void AvhrrReader::feed(const std::uint8_t* cadu, Imager& imager) {
         if (p.bytes.size() < 6 + 12960) continue;
         const std::uint8_t* pl = p.bytes.data() + 6;
         // 10-bit words from data field byte 14 on
-        static thread_local std::vector<std::uint16_t> words;
-        const std::size_t nWords = 12944 * 8 / 10;
-        words.resize(nWords);
-        for (std::size_t w = 0; w < nWords; ++w) {
+        // Fixed-size on the stack rather than thread_local vectors: the sizes are compile-time
+        // constants, a thread_local vector keeps its allocation for the life of the thread (one per
+        // chain worker once the runner has several), and the lazy-init guard was on this path too.
+        std::array<std::uint16_t, 12944 * 8 / 10> words;
+        for (std::size_t w = 0; w < words.size(); ++w) {
             const std::size_t bit = w * 10;
             const std::size_t byte = 14 + bit / 8;
             const int shift = int(bit % 8);
             const std::uint32_t v = (std::uint32_t(pl[byte]) << 16) | (std::uint32_t(pl[byte + 1]) << 8) | pl[byte + 2];
             words[w] = std::uint16_t((v >> (14 - shift)) & 0x3FF);
         }
-        static thread_local std::array<std::vector<std::uint16_t>, 5> ch;
+        std::array<std::array<std::uint16_t, 2048>, 5> ch;
         for (int c = 0; c < 5; ++c) {
-            ch[std::size_t(c)].resize(2048);
             for (int i = 0; i < 2048; ++i) ch[std::size_t(c)][std::size_t(i)] = words[std::size_t(55 + c + i * 5)];
         }
         std::array<const std::uint16_t*, 6> slotPtr{};
@@ -673,11 +673,10 @@ void MsuMrReader::feedFrame(const std::uint8_t* frame, Imager& imager) {
 }
 
 void MsuMrReader::takeLine(const std::vector<std::uint8_t>& b, Imager& imager) {
-    static thread_local std::array<std::vector<std::uint16_t>, 6> ch;
+    std::array<std::array<std::uint16_t, 1572>, 6> ch;
     std::array<const std::uint16_t*, 6> slotPtr{};
     for (int c = 0; c < 6; ++c) {
         auto& v = ch[std::size_t(c)];
-        v.resize(1572);
         for (int g = 0; g < 393; ++g) {
             const std::size_t p = std::size_t(50 + g * 30 + c * 5);
             const std::uint64_t w = (std::uint64_t(b[p]) << 32) | (std::uint64_t(b[p + 1]) << 24) |

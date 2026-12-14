@@ -217,6 +217,8 @@ The same reasoning sets the rest of the floor: four cores without AVX2 and no GP
    memory.
 1. Bring 2.2.1's two commits in: USRP B210 as the seventh input plugin, offline CADU as
    `bits.pack` + `frames.cadu` + `crc.verify` on a chain instead of a 499-line page.
+   *B210 done (`plugins/sdr/sdr_uhd.cpp`, UHD's C API resolved at run time so the build needs no
+   headers); CADU still a page upstream, not yet stages here.*
 2. The graph runner: ports on stages, typed pins, lockstep scheduling, the sync node, a v1→v2
    conversion. Headless first -- a graph is a JSON file, so it runs before any canvas exists.
 3. SIMD dispatch, one kernel family at a time (FIR and the mixer first, they are the hot ones;

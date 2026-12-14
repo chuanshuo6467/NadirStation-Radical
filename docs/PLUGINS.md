@@ -191,6 +191,25 @@ An entry may share a driver with another entry — the PlutoSDR plugin publishes
 `pluto-usb` and forces the USB backend in the second one, because which backend to use is a choice
 of entry, not a control.
 
+### The one that needs a vendor runtime
+
+The USRP B210 (`sdr_uhd`) is the case where the device's own library is not something the build can
+depend on: UHD ships as an MSVC runtime and this is a MinGW build. The driver therefore resolves
+UHD's **C API at run time** (`QLibrary`: `uhd.dll` beside the executable, `%ProgramFiles%/UHD/bin`,
+or `NADIRSTATION_UHD_DLL`), the way the Vulkan backend resolves its loader. Consequences:
+
+- The plugin builds on every machine and is listed even where no board exists. Asking it to open one
+  is what fails, with a sentence naming the missing library -- not a build error and not a silently
+  empty panel.
+- No UHD headers, so no version coupling: the C entry points are the same across UHD 3.15 to 4.x.
+- Only the C ABI crosses the module boundary, so no C++ object is allocated in one module and freed
+  in another.
+
+Two things upstream's version of this plugin had and this branch does not: a `minSampleRate` cap (the
+host here refuses only above a maximum) and `unboundedIngress` (backpressure is a host-wide setting,
+off for live inputs). Neither changes what the driver does; both are losses in what the panel can
+warn about, and are listed here rather than quietly dropped.
+
 ### 4. Build it
 
 ```cmake

@@ -1,20 +1,21 @@
 // Part of NADIR Station (https://github.com/AGcovStudio/NadirStation), AGPL-3.0. See LICENSE.
 // Original work Copyright (C) 2026 AGcov (BI2QYN); plugin architecture changes Copyright (C) 2026 6467.
 #pragma once
-// One adapter for all five inputs.
+// One adapter for all six inputs.
 //
-// The drivers were written as QObjects with their own setters. Rather than force them into one
-// shape (which would have changed five files and every call site), this adapter keeps their
-// setters and exposes the plugin interface around them: the host sees IReceiver, the driver stays
-// exactly as it was.
+// The drivers were written as QObjects with their own setters, and the USRP one takes a parameter
+// struct at start. Rather than force them into one shape (which would have changed six files and
+// every call site), this adapter keeps their setters and exposes the plugin interface around them:
+// the host sees IReceiver, the driver stays exactly as it was.
 //
-// The three per-driver pieces are free functions below, so a new input is a pair of overloads and
-// one small plugin class -- not a new adapter.
+// The per-driver pieces are free functions below, so a new input is a pair of overloads and one
+// small plugin class -- not a new adapter.
 
 #include "drivers/hackrfreceiver.h"
 #include "drivers/plutoreceiver.h"
 #include "drivers/rtlsdrreceiver.h"
 #include "drivers/satdumpreceiver.h"
+#include "drivers/uhdreceiver.h"
 #include "drivers/wavreceiver.h"
 
 #include <nadir/sdk/IReceiver.h>
@@ -85,6 +86,10 @@ inline void applySettings(SatDumpReceiver&, const nadir::sdk::ReceiverRequest&) 
     // The options are passed to start(), which takes them by value.
 }
 
+inline void applySettings(UhdReceiver&, const nadir::sdk::ReceiverRequest&) {
+    // The same: UhdReceiver::start takes a parameter struct.
+}
+
 inline void applySettings(WavReceiver& receiver, const nadir::sdk::ReceiverRequest& request) {
     receiver.setDcBlocking(request.dcBlocking);
     receiver.setFilePath(extraText(request, "path", request.filePath));
@@ -127,6 +132,22 @@ inline bool startReceiver(SatDumpReceiver& receiver, const nadir::sdk::ReceiverR
     return true;
 }
 
+inline bool startReceiver(UhdReceiver& receiver, const nadir::sdk::ReceiverRequest& request) {
+    UhdReceiver::Parameters parameters;
+    parameters.frequencyHz = request.frequencyHz;
+    parameters.sampleRate = request.sampleRate;
+    parameters.bandwidthHz = request.bandwidthHz;
+    parameters.gainDb = request.gainDb;
+    parameters.frequencyShiftHz = request.frequencyShiftHz;
+    parameters.serial = extraText(request, "serial", QString());
+    parameters.secondChannel = extraInt(request, "channel", 0) == 1;
+    parameters.sharedAntenna = extraInt(request, "antenna", 0) == 1;
+    parameters.eightBitWire = extraInt(request, "wire", 0) == 1;
+    parameters.dcBlocking = request.dcBlocking;
+    receiver.start(parameters);
+    return true;
+}
+
 inline bool startReceiver(WavReceiver& receiver, const nadir::sdk::ReceiverRequest&) {
     return receiver.prepare() && receiver.start();
 }
@@ -141,12 +162,14 @@ inline void setGainLive(HackRfReceiver&, double) {
     // HackRF takes its gain at start; the panel's live slider only affects the next start.
 }
 inline void setGainLive(SatDumpReceiver&, double) {}
+inline void setGainLive(UhdReceiver& receiver, double gainDb) { receiver.setGainLive(gainDb); }
 inline void setGainLive(WavReceiver&, double) {}
 
 inline quint64 droppedSamples(const PlutoReceiver& receiver) { return receiver.overflowCount(); }
 inline quint64 droppedSamples(const RtlSdrReceiver& receiver) { return receiver.droppedSamples(); }
 inline quint64 droppedSamples(const HackRfReceiver&) { return 0; }
 inline quint64 droppedSamples(const SatDumpReceiver&) { return 0; }
+inline quint64 droppedSamples(const UhdReceiver&) { return 0; }
 inline quint64 droppedSamples(const WavReceiver&) { return 0; }
 
 template <typename Receiver>
@@ -233,6 +256,14 @@ public:
         id_ = std::move(id);
         name_ = std::move(name);
         caps_ = caps;
+    }
+
+protected:
+    // For a driver that can refuse a request before opening it (a malformed serial number): the
+    // message travels the same way a running driver's statusMessage does, so the host shows one
+    // thing whether the objection came from open() or from the stream.
+    void report(const QString& text) {
+        if (callbacks_.status) callbacks_.status(text);
     }
 
 private:
