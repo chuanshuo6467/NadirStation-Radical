@@ -149,7 +149,7 @@ int runBench() {
     std::vector<Row> rows;
     double scalarNs = 0.0;
 
-    for (const char* name : {"scalar", "sse2", "avx2", "avx512"}) {
+    for (const char* name : {"scalar", "sse2", "avx2", "avx512", "neon"}) {
         const auto level = nadir::simd::selectByName(name);
         if (std::strcmp(nadir::simd::levelName(level), name) != 0) {
             rows.push_back({name, false, 0.0, 0.0, 0.0});
@@ -199,7 +199,7 @@ int runBench() {
                     seconds * 1e9 / static_cast<double>(blocks * kBlock), "-", "scalar only, for now");
     }
 
-    std::printf("\nlevel override: NADIR_SIMD=scalar|sse2|avx2|avx512, or perf/simd in the settings\n");
+    std::printf("\nlevel override: NADIR_SIMD=scalar|sse2|avx2|avx512|neon, or perf/simd in the settings\n");
     std::printf("backend: cpu in this slice -- vulkan needs the buffer resident first, which is the next one\n");
     return 0;
 }

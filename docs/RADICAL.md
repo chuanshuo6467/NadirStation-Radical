@@ -253,3 +253,9 @@ so.
   in the About box instead of calling through a shifted vtable.
 - Text stays in `lang/`. A plugin-provided page translates through the same file, not through its
   own copy.
+
+- **ARM64 / Android**: `firComplex` has a NEON level (`dsp/simd/Neon.cpp`, selected by `auto` on
+  AArch64); the x86 SIMD files are compiled only on x86 and the NEON one only on AArch64. The
+  SDR drivers size the RTL-SDR transfer from the sample rate and take buffers from a pool rather
+  than allocating per callback (`plugins/sdr/SamplePool.h`), following SatDump. State and what is
+  still open (APK packaging, Qt Android target wiring, USB driver libraries): `docs/ANDROID.md`.

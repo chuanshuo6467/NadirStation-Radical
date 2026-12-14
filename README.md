@@ -12,8 +12,8 @@ NADIR Station takes baseband from an SDR or recording on Windows and GNU/Linux. 
 |---|---|---|
 | CPU | 4 cores, x86-64, 8 GB RAM | AVX2 or AVX-512, 16 GB |
 | GPU | none -- every chain runs without one | any Vulkan 1.1 device, integrated included |
-| ARM | Linux arm64 (NEON) | -- |
-| Platform | Windows 10/11 x64, Linux x86-64 | Linux arm64 and macOS, best-effort |
+| ARM | Linux arm64, Android arm64 (NEON) | file playback and offline replay only; live SDR on Android needs the driver built as an Android library |
+| Platform | Windows 10/11 x64, Linux x86-64 | Linux arm64, Android and macOS, best-effort (see [docs/ANDROID.md](docs/ANDROID.md)) |
 
 No account, no network connection, no admin rights and no particular vendor are required. The
 wide-band DPT links are the one exception to the CPU floor and say so in their own document: 150-225

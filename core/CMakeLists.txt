@@ -4,14 +4,29 @@
 # command-line tools link it without pulling in a GUI toolkit. nadir_core is the application's own
 # library: the plugin registry and the interface-text lookup.
 
-add_library(nadir_dsp SHARED
-    "${PROJECT_SOURCE_DIR}/dsp/Dsp.cpp"
+# Only the kernels for the target architecture are compiled: the x86 files include <immintrin.h>
+# and the ARM64 one <arm_neon.h>, and neither header exists on the other side.
+set(_nadir_simd_sources
     "${PROJECT_SOURCE_DIR}/dsp/simd/Dispatch.cpp"
     "${PROJECT_SOURCE_DIR}/dsp/simd/Scalar.cpp"
-    "${PROJECT_SOURCE_DIR}/dsp/simd/Sse2.cpp"
-    "${PROJECT_SOURCE_DIR}/dsp/simd/Avx2.cpp"
-    "${PROJECT_SOURCE_DIR}/dsp/simd/Avx512.cpp"
-    "${PROJECT_SOURCE_DIR}/dsp/simd/KernelImpl.h"
+    "${PROJECT_SOURCE_DIR}/dsp/simd/KernelImpl.h")
+if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64|X86|x86|i[3-6]86|IA32)$")
+    set(NADIR_SIMD_ARCH "x86")
+    list(APPEND _nadir_simd_sources
+        "${PROJECT_SOURCE_DIR}/dsp/simd/Sse2.cpp"
+        "${PROJECT_SOURCE_DIR}/dsp/simd/Avx2.cpp"
+        "${PROJECT_SOURCE_DIR}/dsp/simd/Avx512.cpp")
+elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "^(aarch64|ARM64|arm64|arm64-v8a)$")
+    set(NADIR_SIMD_ARCH "arm64")
+    list(APPEND _nadir_simd_sources "${PROJECT_SOURCE_DIR}/dsp/simd/Neon.cpp")
+else()
+    set(NADIR_SIMD_ARCH "other")
+endif()
+message(STATUS "SIMD kernels: ${NADIR_SIMD_ARCH}")
+
+add_library(nadir_dsp SHARED
+    "${PROJECT_SOURCE_DIR}/dsp/Dsp.cpp"
+    ${_nadir_simd_sources}
     "${PROJECT_SOURCE_DIR}/sdk/include/nadir/dsp/Dsp.h"
     "${PROJECT_SOURCE_DIR}/sdk/include/nadir/dsp/SpectrumTap.h"
     "${PROJECT_SOURCE_DIR}/sdk/include/nadir/simd/Kernels.h")
@@ -21,19 +36,22 @@ set_target_properties(nadir_dsp PROPERTIES OUTPUT_NAME nadir_dsp)
 # Per file, never per target. A library compiled with -mavx2 everywhere refuses to start on a machine
 # without it, which is the exact bug "selectable" exists to avoid; here each level lives in its own
 # translation unit and the dispatcher decides at run time.
-if(MSVC)
-    set_source_files_properties("${PROJECT_SOURCE_DIR}/dsp/simd/Avx2.cpp"
-        PROPERTIES COMPILE_OPTIONS "/arch:AVX2")
-    set_source_files_properties("${PROJECT_SOURCE_DIR}/dsp/simd/Avx512.cpp"
-        PROPERTIES COMPILE_OPTIONS "/arch:AVX512")
-else()
-    set_source_files_properties("${PROJECT_SOURCE_DIR}/dsp/simd/Sse2.cpp"
-        PROPERTIES COMPILE_OPTIONS "-msse2")
-    set_source_files_properties("${PROJECT_SOURCE_DIR}/dsp/simd/Avx2.cpp"
-        PROPERTIES COMPILE_OPTIONS "-mavx2;-mfma")
-    set_source_files_properties("${PROJECT_SOURCE_DIR}/dsp/simd/Avx512.cpp"
-        PROPERTIES COMPILE_OPTIONS "-mavx512f;-mavx512bw")
+if(NADIR_SIMD_ARCH STREQUAL "x86")
+    if(MSVC)
+        set_source_files_properties("${PROJECT_SOURCE_DIR}/dsp/simd/Avx2.cpp"
+            PROPERTIES COMPILE_OPTIONS "/arch:AVX2")
+        set_source_files_properties("${PROJECT_SOURCE_DIR}/dsp/simd/Avx512.cpp"
+            PROPERTIES COMPILE_OPTIONS "/arch:AVX512")
+    else()
+        set_source_files_properties("${PROJECT_SOURCE_DIR}/dsp/simd/Sse2.cpp"
+            PROPERTIES COMPILE_OPTIONS "-msse2")
+        set_source_files_properties("${PROJECT_SOURCE_DIR}/dsp/simd/Avx2.cpp"
+            PROPERTIES COMPILE_OPTIONS "-mavx2;-mfma")
+        set_source_files_properties("${PROJECT_SOURCE_DIR}/dsp/simd/Avx512.cpp"
+            PROPERTIES COMPILE_OPTIONS "-mavx512f;-mavx512bw")
+    endif()
 endif()
+# Neon.cpp needs no flag: NEON and FMA are part of the AArch64 baseline the compiler already targets.
 
 add_library(nadir_core SHARED
     src/I18n.cpp

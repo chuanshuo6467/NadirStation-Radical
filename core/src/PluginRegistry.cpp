@@ -87,7 +87,15 @@ bool PluginRegistry::trustedPath(const QString& path, QString* why) {
 
 void PluginRegistry::scan() {
     if (searchPaths_.isEmpty()) {
-        searchPaths_.append(QDir(QCoreApplication::applicationDirPath()).filePath(QStringLiteral("plugins")));
+        const QString appDir = QCoreApplication::applicationDirPath();
+        searchPaths_.append(QDir(appDir).filePath(QStringLiteral("plugins")));
+#ifdef Q_OS_ANDROID
+        // An Android package has no writable folder beside the executable: libraries bundled with
+        // the APK are unpacked into the native library directory, which is what applicationDirPath()
+        // points at. Plugins shipped there ("libsdr_rtlsdr.so", "libpipe_gk2a_hrit.so") are found by
+        // the same *.so filter.
+        if (!searchPaths_.contains(appDir)) searchPaths_.append(appDir);
+#endif
     }
     ensureRoots();
     const QStringList filters =

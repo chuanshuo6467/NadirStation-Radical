@@ -3,7 +3,7 @@
 #pragma once
 // The kernels that every chain spends its time in, and the level they are compiled at.
 //
-// One function, four implementations, one dispatch decided once. The scalar version is the definition:
+// One function, one implementation per vector unit, one dispatch decided once. The scalar version is the definition:
 // the vector versions compute the same thing with different rounding, so the contract is "same answer
 // within tolerance" for these, and bit-exact only for the integer kernels that come later.
 //
@@ -15,7 +15,7 @@
 
 namespace nadir::simd {
 
-enum class Level { Scalar = 0, Sse2 = 1, Avx2 = 2, Avx512 = 3 };
+enum class Level { Scalar = 0, Sse2 = 1, Avx2 = 2, Avx512 = 3, Neon = 4 };
 
 const char* levelName(Level level);
 
@@ -24,7 +24,8 @@ Level highest();
 bool supported(Level level);
 
 // What is in use now, and how to change it. selectByName understands "auto", "none"/"scalar", "sse2",
-// "avx2", "avx512"; an unsupported request falls back to the highest available and says so by return.
+// "avx2", "avx512", "neon"; an unsupported request falls back to the highest available and says so
+// by return. The levels are per architecture: a level from the other family is never supported.
 Level active();
 Level selectByName(const char* name);
 

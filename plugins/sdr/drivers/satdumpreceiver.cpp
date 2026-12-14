@@ -1,4 +1,5 @@
 #include "satdumpreceiver.h"
+#include "../SamplePool.h"
 #include <nadir/dsp/SpectrumTap.h>
 
 #include <QCborArray>
@@ -71,7 +72,7 @@ std::shared_ptr<std::vector<std::complex<float>>> unpackIq(const QByteArray& pac
     const auto scale = std::bit_cast<float>(qFromLittleEndian<quint32>(packet.constData() + 2));
     if (depth != 32 && (!std::isfinite(scale) || scale <= 0.0f)) return {};
     const char* bytes = packet.constData() + 10;
-    auto samples = std::make_shared<std::vector<std::complex<float>>>(count);
+    auto samples = nadir::sdr::acquireSamples(count);
     for (auto& sample : *samples) {
         if (depth == 32) {
             const auto re = std::bit_cast<float>(qFromLittleEndian<quint32>(bytes));

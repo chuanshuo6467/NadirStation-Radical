@@ -1,4 +1,5 @@
 #include "plutoreceiver.h"
+#include "../SamplePool.h"
 #include <nadir/dsp/Dsp.h>
 #include <QByteArray>
 #include <cmath>
@@ -341,7 +342,8 @@ void PlutoReceiver::run() {
         if (n == 0) continue;
         dcBlocker_.process(block.data(), n);
         shifter_.process(block.data(), n);
-        auto samples = std::make_shared<std::vector<std::complex<float>>>(block.begin(), block.begin() + static_cast<std::ptrdiff_t>(n));
+        auto samples = nadir::sdr::acquireSamples(n);
+        std::copy(block.begin(), block.begin() + static_cast<std::ptrdiff_t>(n), samples->begin());
         // Hand the samples to the decoder before the spectrum work, so the next refill is not
         // delayed by an FFT. The decoder only reads the block.
         if (earlyEmit) emit samplesReady(samples);

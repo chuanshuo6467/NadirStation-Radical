@@ -1,4 +1,5 @@
 #include "rtlsdrreceiver.h"
+#include "../SamplePool.h"
 
 #include <QLibrary>
 #include <QCoreApplication>
@@ -19,6 +20,17 @@
 #endif
 
 namespace {
+// SatDump's sizing for a transfer (calculate_buffer_size_from_samplerate): about 60 transfers a
+// second in 512-byte steps, capped at 256 KiB. Passing 0 leaves librtlsdr on its own default, which
+// is many times larger -- at 2.4 MS/s nearly a second of signal sits in the driver's buffers before
+// the first block is handed over, which reads as latency in the waterfall and as a backlog to drain
+// on Stop.
+std::uint32_t transferBytesForRate(double sampleRate) {
+    constexpr double kStep = 512.0;
+    const double blocks = std::ceil(sampleRate / (60.0 * kStep));
+    return static_cast<std::uint32_t>(std::clamp(blocks * kStep, kStep, 262144.0));
+}
+
 struct rtlsdr_dev;
 using Device = rtlsdr_dev;
 using GetDeviceCount = std::uint32_t (*)();
@@ -122,7 +134,8 @@ void RtlSdrReceiver::consume(const unsigned char* bytes, std::uint32_t length, d
     if (!running_.load() || !bytes || length < 2) return;
     const std::size_t sampleCount = static_cast<std::size_t>(length) / 2;
     accountSamples(sampleCount, actualRate);
-    auto samples = std::make_shared<std::vector<std::complex<float>>>(sampleCount);
+    // Recycled storage: the USB callback does not allocate once the pool is warm (SamplePool.h).
+    auto samples = nadir::sdr::acquireSamples(sampleCount);
     for (std::size_t i = 0; i < sampleCount; ++i) {
         (*samples)[i] = {static_cast<float>(bytes[2 * i]) / 127.5f - 1.0f,
                          static_cast<float>(bytes[2 * i + 1]) / 127.5f - 1.0f};
@@ -350,8 +363,10 @@ void RtlSdrReceiver::run() {
                 reinterpret_cast<CancelAsync>(cancelAsyncFunction_)(static_cast<Device*>(activeDevice_));
         }
     });
-    const int streamResult = running_.load()
-        ? readAsync(device, [](unsigned char* bytes, std::uint32_t length, void* context) {
+    const std::uint32_t transferBytes = transferBytesForRate(actualRate);
+    int streamResult = 0;
+    while (running_.load()) {
+        streamResult = readAsync(device, [](unsigned char* bytes, std::uint32_t length, void* context) {
               auto* state = static_cast<StreamState*>(context);
               if (state && state->self) {
                   if (!state->self->running_.load()) {
@@ -367,8 +382,13 @@ void RtlSdrReceiver::run() {
                   state->self->consume(bytes, length, state->sampleRate, state->history,
                                        state->peak, state->lastMetric);
               }
-          }, &stream, 0, 0)
-        : 0;
+          }, &stream, 0, transferBytes);
+        if (streamResult < 0 || !running_.load()) break;
+        // Returned cleanly while still running (a USB reset, or the driver gave up on a transfer):
+        // enter the stream again on the same handle, yielding so a driver that returns at once
+        // cannot spin this thread.
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    }
     streamReturned.store(true);
     if (watchdog.joinable()) watchdog.join();
     {

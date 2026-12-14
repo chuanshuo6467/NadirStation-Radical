@@ -1,12 +1,21 @@
 cmake_minimum_required(VERSION 3.21)
 project(NadirStation VERSION 2.2.2 LANGUAGES C CXX)
 
-if(UNIX AND NOT APPLE)
+if(UNIX AND NOT APPLE AND NOT ANDROID)
     include(GNUInstallDirs)
 
     set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/lib")
     set(CMAKE_LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/lib")
     set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+endif()
+
+# Android uses the same sources as the desktop build; the differences are in packaging (the
+# executable runs from the APK, plugins and assets are unpacked beside it) and in the ABI of the
+# driver libraries, which is why nothing here names a device. The build needs Qt 6.8's
+# android_arm64_v8a kit and the NDK toolchain; see docs/ANDROID.md for the command and for what is
+# and is not expected to work on a phone.
+if(ANDROID)
+    message(STATUS "Android build: ABI ${ANDROID_ABI} (Qt Android kit required; see docs/ANDROID.md)")
 endif()
 
 # MinGW Makefiles are single-configuration generators; `cmake --build --config
@@ -637,7 +646,7 @@ set_target_properties(NadirStation PROPERTIES
     MACOSX_BUNDLE TRUE
 )
 
-if(UNIX AND NOT APPLE)
+if(UNIX AND NOT APPLE AND NOT ANDROID)
     set(NADIR_PRIVATE_DIR "${CMAKE_INSTALL_LIBDIR}/nadirstation")
     file(RELATIVE_PATH NADIR_PRIVATE_FROM_BIN "${CMAKE_INSTALL_FULL_BINDIR}"
         "${CMAKE_INSTALL_FULL_LIBDIR}/nadirstation")
@@ -786,7 +795,7 @@ if(BUILD_TESTING)
     set_tests_properties(IqRecorderTest PROPERTIES SKIP_RETURN_CODE 77)
 endif()
 
-if(UNIX AND NOT APPLE)
+if(UNIX AND NOT APPLE AND NOT ANDROID)
     # Bundled OpenJPEG also configures CPack. Write the station's config last.
     include(CPack)
 endif()

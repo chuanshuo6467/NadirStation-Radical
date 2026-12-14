@@ -642,7 +642,7 @@ a wish list.
 | **Chain documents are unversioned** | they are user documents now, and a format change silently breaks the one they saved | pipeline JSON schema |
 | **Products are not crash-safe** | a half-written PNG and a manifest that disagrees with it | outputs |
 | **The ABI needs the same compiler and Qt** | the boundary carries `std::vector`, `QString` and virtuals, so a plugin has to be built with the same toolchain. That is a decision, not an accident: MinGW 13 + Qt 6.8 here | a `plugin.json` manifest (abi, Qt, compiler, hash) that is checked and *explained* -- the manifest names the toolchain instead of the interface pretending to be portable across every ABI in existence |
-| **No ARM64 build in the matrix** | "a Pi can run it" is untested, and arm64 is where NEON is either right or silently scalar | CI + one NEON kernel family |
+| **No ARM64 build in the matrix** | "a Pi can run it" is untested, and arm64 is where NEON is either right or silently scalar | CI + one NEON kernel family. *FIR done (`dsp/simd/Neon.cpp`), cross-compiled for aarch64; not run on a device yet; Android is source-level only (`docs/ANDROID.md`)* |
 | **No support bundle** | every support thread starts with asking for files a stranger should not have to guess | one archive, recordings and keys excluded |
 | **No block-size invariance test** | the single test that proves a stage carries its state across a block edge does not exist, so every carving bug is invisible until a satellite | a runner test over 4k/64k/1M on one recording |
 | **No sensitivity harness against the monolith** | "we did not lose a tenth of a dB" is currently an opinion | the pre-refactor build kept as a reference target, both run on one recording |

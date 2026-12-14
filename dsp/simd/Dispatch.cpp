@@ -28,6 +28,7 @@ Level parse(const char* name) {
     if (std::strcmp(name, "sse2") == 0) return Level::Sse2;
     if (std::strcmp(name, "avx2") == 0) return Level::Avx2;
     if (std::strcmp(name, "avx512") == 0) return Level::Avx512;
+    if (std::strcmp(name, "neon") == 0) return Level::Neon;
     return highest();
 }
 
@@ -52,22 +53,34 @@ const char* levelName(Level level) {
         case Level::Sse2: return "sse2";
         case Level::Avx2: return "avx2";
         case Level::Avx512: return "avx512";
+        case Level::Neon: return "neon";
     }
     return "scalar";
 }
 
 Level highest() {
-#if defined(__x86_64__) || defined(_M_X64)
+#if defined(NADIR_SIMD_X86)
+    // MSVC has no __builtin_cpu_supports; the build there is x64 only, whose baseline is SSE2.
+#if defined(__GNUC__) || defined(__clang__)
     if (__builtin_cpu_supports("avx512f") && __builtin_cpu_supports("avx512bw")) return Level::Avx512;
     if (__builtin_cpu_supports("avx2") && __builtin_cpu_supports("fma")) return Level::Avx2;
+#endif
     return Level::Sse2;   // part of the x86-64 baseline
+#elif defined(NADIR_SIMD_ARM64)
+    return Level::Neon;   // part of the AArch64 baseline; the kernel is always compiled in
 #else
-    return Level::Scalar;  // arm64 gets NEON in the same table, when there is a machine to test it on
+    return Level::Scalar;
 #endif
 }
 
 bool supported(Level level) {
-    return static_cast<int>(level) <= static_cast<int>(highest());
+#if defined(NADIR_SIMD_X86)
+    return level == Level::Scalar || level == Level::Sse2 || level == Level::Avx2 || level == Level::Avx512;
+#elif defined(NADIR_SIMD_ARM64)
+    return level == Level::Scalar || level == Level::Neon;
+#else
+    return level == Level::Scalar;
+#endif
 }
 
 Level active() {
@@ -98,10 +111,16 @@ void firComplex(const std::complex<float>* x, std::size_t count, const float* ta
     std::copy(x, x + count, pad.begin() + history);
 
     switch (active()) {
+#if defined(NADIR_SIMD_X86)
         case Level::Avx512: detail::firComplex_avx512(pad.data(), count, taps, tapCount, out); break;
         case Level::Avx2: detail::firComplex_avx2(pad.data(), count, taps, tapCount, out); break;
         case Level::Sse2: detail::firComplex_sse2(pad.data(), count, taps, tapCount, out); break;
+#endif
+#if defined(NADIR_SIMD_ARM64)
+        case Level::Neon: detail::firComplex_neon(pad.data(), count, taps, tapCount, out); break;
+#endif
         case Level::Scalar: detail::firComplex_scalar(pad.data(), count, taps, tapCount, out); break;
+        default: detail::firComplex_scalar(pad.data(), count, taps, tapCount, out); break;
     }
 
     if (history > 0) {

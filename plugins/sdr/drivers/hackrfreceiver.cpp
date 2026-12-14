@@ -1,4 +1,5 @@
 #include "hackrfreceiver.h"
+#include "../SamplePool.h"
 
 #include <QCoreApplication>
 #include <QDir>
@@ -104,7 +105,7 @@ int HackRfReceiver::onTransfer(const std::int8_t* bytes, int length) {
     if (!bytes || length < 2) return 0;
     gotSamples_.store(true);
     const std::size_t count = static_cast<std::size_t>(length) / 2;
-    auto samples = std::make_shared<std::vector<std::complex<float>>>(count);
+    auto samples = nadir::sdr::acquireSamples(count);
     for (std::size_t i = 0; i < count; ++i)
         (*samples)[i] = {static_cast<float>(bytes[2 * i]) / 128.0f, static_cast<float>(bytes[2 * i + 1]) / 128.0f};
     dcBlocker_.process(samples->data(), count);

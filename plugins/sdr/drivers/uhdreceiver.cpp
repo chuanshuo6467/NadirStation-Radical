@@ -1,4 +1,5 @@
 // Part of NADIR Station (https://github.com/AGcovStudio/NadirStation), AGPL-3.0. See LICENSE.
+#include "../SamplePool.h"
 // Original work Copyright (C) 2026 AGcov (BI2QYN); plugin architecture changes Copyright (C) 2026 6467.
 // The USRP B210 driver: UHD's C API is resolved at run time, so the build needs no UHD headers and a
 // machine without the runtime still starts -- it says what is missing when a board is asked for.
@@ -233,7 +234,7 @@ void UhdReceiver::run(const Parameters& p) {
                 api.check(api.setGain(s.usrp, nextGain, channel, ""), "Update B210 gain");
                 gain = nextGain;
             }
-            auto block = std::make_shared<std::vector<std::complex<float>>>(65536);
+            auto block = nadir::sdr::acquireSamples(65536);
             void* buffers[] = {block->data()};
             std::size_t count = 0;
             api.check(api.recv(s.stream, buffers, block->size(), &s.metadata, 0.1, false, &count), "Receive B210 samples");
