@@ -243,6 +243,34 @@ add_executable(NadirStation_PassPredict tools/pass_predict.cpp app/support/passp
 target_include_directories(NadirStation_PassPredict PRIVATE ${NADIR_APP_INCLUDE_DIRS})
 target_link_libraries(NadirStation_PassPredict PRIVATE nadirstation_sgp4)
 
+# A saved CADU file through the application's own decoders: the same replay the page runs, from the
+# command line, so "was it the file or the decoder?" is answerable with the builder's binary.
+add_executable(NadirStation_CaduReplay
+    tools/cadu_replay.cpp
+    app/payload/cadureplay.cpp app/payload/cadureplay.h
+    app/payload/gk2adatalink.cpp app/payload/gk2adatalink.h
+    app/payload/gk2adecoder.cpp app/payload/gk2adecoder.h
+    app/payload/des.cpp app/payload/des.h
+    app/payload/lritadd.cpp app/payload/lritadd.h
+    app/payload/meteorlrpt.cpp app/payload/meteorlrpt.h
+    app/payload/polarhrpt.cpp app/payload/polarhrpt.h
+    app/payload/polarinstruments.cpp app/payload/polarinstruments.h
+    app/products/elektroxrit.cpp app/products/elektroxrit.h
+    app/products/elektrol2.cpp app/products/elektrol2.h
+    app/products/ascatl2.cpp app/products/ascatl2.h
+    app/products/metopmaps.cpp
+    app/products/geomap.cpp app/products/geomap.h
+    app/support/passpredict.cpp app/support/passpredict.h
+    app/support/runtime_logger.cpp app/support/runtime_logger.h)
+target_include_directories(NadirStation_CaduReplay PRIVATE ${NADIR_APP_INCLUDE_DIRS})
+# nadir_hrit carries gk2ahritimages and the JPEG-2000/JT decoding it needs; nadir_pdwt is the
+# ELEKTRO-L wavelet/T4/JPEG library the xRIT products are read with.
+if(WIN32)
+    target_link_libraries(NadirStation_CaduReplay PRIVATE dbghelp)
+endif()
+target_link_libraries(NadirStation_CaduReplay PRIVATE Qt6::Core Qt6::Gui nadir_hrit nadir_pdwt nadirstation_sgp4)
+target_compile_options(NadirStation_CaduReplay PRIVATE ${NADIRSTATION_WARNING_FLAGS})
+
 # The chain, drawn: a pipeline document as boxes and wires, with the missing stages grey and the
 # mismatched kinds red. Links the registry (for what each stage declares) and Widgets (for the canvas);
 # it reads a chain and writes a layout sidecar, and never the document itself.

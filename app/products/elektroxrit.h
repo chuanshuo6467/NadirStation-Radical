@@ -64,6 +64,10 @@ public:
     XritProducts& operator=(const XritProducts&) = delete;
 
     void submit(gk2a::LritFile&& file, const QString& outputRoot);
+    // Wait until everything submitted so far has been written, without finalising the channels.
+    // A replay uses it to bound how far the writer may fall behind; a live reception does not need
+    // it because the next segment arrives seconds later.
+    void drain();
     // Write every channel that has any segment (end of reception), then wait for the queue.
     void finalize();
     void reset();
